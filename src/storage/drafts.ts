@@ -30,3 +30,8 @@ export function clearDraft(k: string): void {
 
 export const DRAFT_NEW_LIST = 'draft:list:new'
 export const draftShopKey = (listId: string) => `draft:shop:${listId}`
+/**
+ * A recipe/template being edited, snapshotted while the user steps away to the full
+ * ingredient editor to create a new item, so returning restores their in-progress work.
+ */
+export const draftBundleKey = (kind: string, id: string) => `draft:bundle:${kind}:${id}`

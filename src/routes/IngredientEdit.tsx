@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
 import { ConflictError, DATA_PATHS, removeOp, upsertOp } from '../github/data'
 import { DEFAULT_UNIT, newId, normalizeUnit, UNITS, type Ingredient, type Label, type Unit } from '../github/model'
@@ -11,11 +11,16 @@ export function IngredientEdit() {
   const { id } = useParams()
   const isNew = id === undefined
   const navigate = useNavigate()
+  const [params] = useSearchParams()
+  // When reached from a recipe/list builder: where to go back to, and (optionally) a name
+  // typed there to seed the form. On save we return there with the new id so the builder
+  // attaches it. Only meaningful while creating a new ingredient.
+  const returnTo = isNew ? params.get('returnTo') : null
   const { client, writeAccess } = useAuth()
   const { data, loading, error, reload, commit } = useCollection<Ingredient>(DATA_PATHS.ingredients)
   const labels = useCollection<Label>(DATA_PATHS.labels)
 
-  const [name, setName] = useState('')
+  const [name, setName] = useState(isNew ? (params.get('name') ?? '') : '')
   const [labelIds, setLabelIds] = useState<string[]>([])
   // Labels typed here that don't exist yet: staged locally, persisted to labels.json on save.
   const [pendingLabels, setPendingLabels] = useState<Label[]>([])
@@ -131,7 +136,9 @@ export function IngredientEdit() {
         upsertOp(next, existing ?? null),
         `${existing ? 'Update' : 'Add'} ingredient: ${trimmed}`,
       )
-      navigate('/ingredients')
+      // Returning to a builder: hand back the new id so it attaches the item; otherwise go
+      // to the ingredients list as usual.
+      navigate(returnTo ? `${returnTo}?created=${next.id}` : '/ingredients')
     } catch (e) {
       setSaveError(e instanceof ConflictError ? CONFLICT_MSG : ((e as GitHubError).message ?? 'Save failed.'))
       setBusy(false)
@@ -248,7 +255,11 @@ export function IngredientEdit() {
         >
           {busy ? 'Saving…' : 'Save'}
         </button>
-        <button className="btn" onClick={() => navigate(-1)} disabled={busy}>
+        <button
+          className="btn"
+          onClick={() => (returnTo ? navigate(`${returnTo}?created=`) : navigate(-1))}
+          disabled={busy}
+        >
           Cancel
         </button>
         {!isNew && (

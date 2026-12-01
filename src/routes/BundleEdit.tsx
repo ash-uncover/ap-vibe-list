@@ -1,15 +1,21 @@
-import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
-import { appendOp, ConflictError, DATA_PATHS, removeOp, upsertOp } from '../github/data'
+import { ConflictError, DATA_PATHS, removeOp, upsertOp } from '../github/data'
 import { DEFAULT_UNIT, newId, normalizeItem, type Bundle, type BundleKind, type Ingredient, type Item } from '../github/model'
 import type { GitHubError } from '../github/types'
 import { useCollection } from '../hooks/useCollection'
 import { IngredientPicker } from '../components/IngredientPicker'
 import { ErrorNote, Loading, PageHead, ReadOnlyBanner, CONFLICT_MSG } from '../components/ui'
+import { clearDraft, draftBundleKey, getDraft, setDraft } from '../storage/drafts'
 
 interface Props {
   kind: BundleKind
+}
+
+interface BundleDraft {
+  name: string
+  items: Item[]
 }
 
 const COPY = {
@@ -22,16 +28,26 @@ export function BundleEdit({ kind }: Props) {
   const { id } = useParams()
   const isNew = id === undefined
   const navigate = useNavigate()
+  const [params] = useSearchParams()
   const { client, writeAccess } = useAuth()
 
   const bundles = useCollection<Bundle>(copy.path)
   const ingredients = useCollection<Ingredient>(DATA_PATHS.ingredients)
 
-  const [name, setName] = useState('')
-  const [items, setItems] = useState<Item[]>([])
+  // The route the item editor returns to when creating an ingredient from the picker.
+  const selfPath = isNew ? `${copy.base}/new` : `${copy.base}/${id}`
+  const draftKey = draftBundleKey(kind, id ?? 'new')
+  // We only arrived back from the item editor if it set `created` (empty on cancel, the new
+  // id on save). In that case restore the snapshotted draft instead of the server copy.
+  const cameBack = params.has('created')
+  const restored = cameBack ? getDraft<BundleDraft>(draftKey) : null
+
+  const [name, setName] = useState(restored?.name ?? '')
+  const [items, setItems] = useState<Item[]>(restored?.items ?? [])
   const [busy, setBusy] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
-  const [loaded, setLoaded] = useState(false)
+  // When restored from a draft, don't overwrite it with the server copy.
+  const [loaded, setLoaded] = useState(restored != null)
 
   const existing = !isNew && bundles.data ? bundles.data.find((b) => b.id === id) : undefined
 
@@ -47,6 +63,35 @@ export function BundleEdit({ kind }: Props) {
     setLoaded(true)
   }, [bundles.data, ingredients.data, existing, loaded])
 
+  // Returning from the item editor: attach the freshly created ingredient (if any), discard
+  // the snapshot, and strip the marker from the URL so a refresh starts clean.
+  const returnHandled = useRef(false)
+  useEffect(() => {
+    if (!cameBack || returnHandled.current || !ingredients.data) return
+    returnHandled.current = true
+    const createdId = params.get('created')
+    if (createdId) {
+      const ing = ingredients.data.find((i) => i.id === createdId)
+      if (ing) {
+        setItems((cur) =>
+          cur.some((it) => it.ingredientId === ing.id)
+            ? cur
+            : [...cur, { ingredientId: ing.id, quantity: 1, unit: ing.defaultUnit }],
+        )
+      }
+    }
+    clearDraft(draftKey)
+    navigate(selfPath, { replace: true })
+  }, [cameBack, ingredients.data, params, draftKey, selfPath, navigate])
+
+  /** Snapshot the in-progress bundle, then open the item editor to create `name`. */
+  function createItem(itemName: string) {
+    setDraft<BundleDraft>(draftKey, { name, items })
+    navigate(
+      `/ingredients/new?returnTo=${encodeURIComponent(selfPath)}&name=${encodeURIComponent(itemName)}`,
+    )
+  }
+
   async function save() {
     if (!client || !bundles.data) return
     const trimmed = name.trim()
@@ -59,6 +104,7 @@ export function BundleEdit({ kind }: Props) {
         upsertOp(next, existing ?? null),
         `${existing ? 'Update' : 'Add'} ${copy.one}: ${trimmed}`,
       )
+      clearDraft(draftKey)
       navigate(copy.base)
     } catch (e) {
       setSaveError(e instanceof ConflictError ? CONFLICT_MSG : ((e as GitHubError).message ?? 'Save failed.'))
@@ -73,6 +119,7 @@ export function BundleEdit({ kind }: Props) {
     setSaveError(null)
     try {
       await bundles.commit(removeOp(existing.id, existing), `Delete ${copy.one}: ${existing.name}`)
+      clearDraft(draftKey)
       navigate(copy.base)
     } catch (e) {
       setSaveError(e instanceof ConflictError ? CONFLICT_MSG : ((e as GitHubError).message ?? 'Delete failed.'))
@@ -111,7 +158,7 @@ export function BundleEdit({ kind }: Props) {
               catalog={ingredients.data ?? []}
               items={items}
               onChange={setItems}
-              onCreate={(ing) => ingredients.commit(appendOp(ing), `Add ingredient: ${ing.name}`)}
+              onCreateNew={createItem}
             />
           </div>
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
-import { appendOp, ConflictError, DATA_PATHS, removeOp, upsertOp } from '../github/data'
+import { ConflictError, DATA_PATHS, removeOp, upsertOp } from '../github/data'
 import {
   boughtKey,
   DEFAULT_UNIT,
@@ -32,6 +32,7 @@ interface Working {
 export function ListShop() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const [params] = useSearchParams()
   const { client, writeAccess } = useAuth()
 
   const lists = useCollection<ShoppingList>(DATA_PATHS.lists)
@@ -124,6 +125,33 @@ export function ListShop() {
   function detachRecipe(recipeId: string) {
     setWorking((w) => (w ? { ...w, recipes: w.recipes.filter((g) => g.recipeId !== recipeId) } : w))
   }
+
+  /** Open the item editor to create `itemName`; the autosaved draft is restored on return. */
+  function createItem(itemName: string) {
+    navigate(
+      `/ingredients/new?returnTo=${encodeURIComponent(`/lists/${id}`)}&name=${encodeURIComponent(itemName)}`,
+    )
+  }
+
+  // Returning from the item editor: attach the freshly created ingredient (if any) to the
+  // working items, then strip the marker so a refresh starts clean.
+  const createdHandled = useRef(false)
+  useEffect(() => {
+    if (!params.has('created') || createdHandled.current || !ingredients.data || !working) return
+    createdHandled.current = true
+    const createdId = params.get('created')
+    if (createdId) {
+      const ing = ingredients.data.find((i) => i.id === createdId)
+      if (ing) {
+        setWorking((w) =>
+          !w || w.items.some((it) => it.ingredientId === ing.id)
+            ? w
+            : { ...w, items: [...w.items, { ingredientId: ing.id, quantity: 1, unit: ing.defaultUnit }] },
+        )
+      }
+    }
+    navigate(`/lists/${id}`, { replace: true })
+  }, [params, ingredients.data, working, id, navigate])
 
   /** A write collided with a concurrent change: show the latest list and explain. */
   function applyLatestConflict(e: ConflictError) {
@@ -292,7 +320,7 @@ export function ListShop() {
               catalog={ingredients.data ?? []}
               items={working.items}
               onChange={(items) => setWorking((w) => (w ? { ...w, items } : w))}
-              onCreate={(ing) => ingredients.commit(appendOp(ing), `Add ingredient: ${ing.name}`)}
+              onCreateNew={createItem}
             />
           </div>
 
