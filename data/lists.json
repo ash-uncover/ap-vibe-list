@@ -133,5 +133,30 @@
     ],
     "recipes": [],
     "bought": []
+  },
+  {
+    "id": "45bffdc8-e713-4e54-9778-ab9c97e809eb",
+    "name": "List - 12/1/2026",
+    "status": "active",
+    "createdAt": "2026-12-01T07:47:50.824Z",
+    "items": [
+      {
+        "ingredientId": "e6186313-7935-4fee-ace1-355ba4fcab2f",
+        "unit": "piece",
+        "quantity": 2
+      },
+      {
+        "ingredientId": "12c27b6e-10f7-48de-8420-2cccc34b8685",
+        "unit": "pack",
+        "quantity": 1
+      },
+      {
+        "ingredientId": "57388d60-59e0-48d1-bce0-f7085dbf968f",
+        "unit": "pack",
+        "quantity": 1
+      }
+    ],
+    "recipes": [],
+    "bought": []
   }
 ]
