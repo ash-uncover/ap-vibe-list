@@ -51,6 +51,24 @@ test.describe('dedicated list edit', () => {
     expect(list.items.map((it) => it.ingredientId).sort()).toEqual(['bread', 'carrot'])
   })
 
+  test('the item search box stays above the selected items (mobile-friendly)', async ({
+    page,
+  }) => {
+    await enterDemoWithData(page, seed())
+    await page.goto('lists/list1/edit')
+
+    // The search box must sit above the (growing) selected-items list so adding stays within
+    // reach on mobile instead of being pushed to the bottom of a long list.
+    const searchTop = await page
+      .getByPlaceholder('Search the catalog')
+      .evaluate((el) => el.getBoundingClientRect().top)
+    const firstItemTop = await page
+      .locator('.picker__name')
+      .first()
+      .evaluate((el) => el.getBoundingClientRect().top)
+    expect(searchTop).toBeLessThan(firstItemTop)
+  })
+
   test('create a new item mid-edit returns to the edit screen with work intact', async ({
     page,
   }) => {

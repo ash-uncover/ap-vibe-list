@@ -49,6 +49,39 @@ export function IngredientPicker({ catalog, items, onChange, onCreateNew }: Prop
 
   return (
     <div className="picker">
+      {/* Search + results stay at the top so adding is always within reach on mobile — the
+          selected list grows below rather than pushing the search box down the page. */}
+      <input
+        className="input"
+        placeholder="Search the catalog…"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+
+      {q && !exactExists && writeAccess && (
+        <button
+          className="btn btn--primary btn--block"
+          onClick={() => onCreateNew(query.trim())}
+        >
+          Create “{query.trim()}” as a new item…
+        </button>
+      )}
+
+      {q && matches.length > 0 && (
+        <ul className="picker__catalog">
+          {matches.slice(0, 20).map((i) => (
+            <li key={i.id}>
+              <button className="picker__add" onClick={() => add(i.id)}>
+                <span className="picker__add-name">{i.name}</span>
+                <span className="picker__plus" aria-hidden>
+                  ＋
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {items.length > 0 ? (
         <ul className="picker__selected">
           {items.map((it) => (
@@ -90,38 +123,7 @@ export function IngredientPicker({ catalog, items, onChange, onCreateNew }: Prop
           ))}
         </ul>
       ) : (
-        <p className="muted picker__empty">No ingredients yet — search below to add.</p>
-      )}
-
-      <input
-        className="input"
-        placeholder="Search the catalog…"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
-
-      {q && !exactExists && writeAccess && (
-        <button
-          className="btn btn--primary btn--block"
-          onClick={() => onCreateNew(query.trim())}
-        >
-          Create “{query.trim()}” as a new item…
-        </button>
-      )}
-
-      {q && matches.length > 0 && (
-        <ul className="picker__catalog">
-          {matches.slice(0, 20).map((i) => (
-            <li key={i.id}>
-              <button className="picker__add" onClick={() => add(i.id)}>
-                <span className="picker__add-name">{i.name}</span>
-                <span className="picker__plus" aria-hidden>
-                  ＋
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <p className="muted picker__empty">No ingredients yet — search above to add.</p>
       )}
     </div>
   )
