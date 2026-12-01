@@ -75,6 +75,19 @@ The Items list (`IngredientsList`) flags any ingredient with **0 or more than 1 
 warning icon, since those don't group cleanly in the shopping view (an unlabeled item lands in
 "Other", a multi-labelled one groups under only its primary label).
 
+**Creating items from a builder.** The `IngredientPicker` (used by `BundleEdit`, `ListAssemble`,
+`ListShop`) does not quick-create ingredients inline — that gave a name but no labels or unit.
+Instead, when the typed name isn't in the catalog it offers **Create “…” as a new item…**, which
+routes to the full ingredient editor (`IngredientEdit`) via
+`/ingredients/new?returnTo=<builderPath>&name=<typed>`. The editor seeds the name, lets the user
+set labels and a unit, and on **Save** returns to `returnTo` with `?created=<newId>` (on **Cancel**,
+`?created=` — empty). The builder reads that marker on return to attach the new item (when an id is
+present) and strip the param. The builder's in-progress work survives the round trip: `ListAssemble`
+and `ListShop` already autosave their draft to `localStorage`; `BundleEdit` snapshots `{name, items}`
+to a `draftBundleKey` (`src/storage/drafts.ts`) just before navigating, restores it only when
+`created` is present, and clears it on return, save, or delete.
+
+
 ## Commands
 
 ```bash

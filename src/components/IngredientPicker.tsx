@@ -2,27 +2,27 @@ import { useMemo, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import {
   DEFAULT_UNIT,
-  newId,
   UNITS,
   type Ingredient,
   type Item,
   type Unit,
 } from '../github/model'
-import type { GitHubError } from '../github/types'
 
 interface Props {
   catalog: Ingredient[]
   items: Item[]
   onChange: (items: Item[]) => void
-  /** Persist a quick-created ingredient (the parent commits it to its catalog collection). */
-  onCreate: (ingredient: Ingredient) => Promise<void>
+  /**
+   * Start creating a new ingredient in the full editor, seeded with the typed name. The
+   * parent snapshots its in-progress state and navigates to `/ingredients/new`, so the user
+   * can set labels and a unit, then returns here with the new item attached.
+   */
+  onCreateNew: (name: string) => void
 }
 
-export function IngredientPicker({ catalog, items, onChange, onCreate }: Props) {
+export function IngredientPicker({ catalog, items, onChange, onCreateNew }: Props) {
   const { writeAccess } = useAuth()
   const [query, setQuery] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
 
   const byId = useMemo(() => new Map(catalog.map((i) => [i.id, i] as const)), [catalog])
   const selectedIds = useMemo(() => new Set(items.map((i) => i.ingredientId)), [items])
@@ -45,23 +45,6 @@ export function IngredientPicker({ catalog, items, onChange, onCreate }: Props) 
 
   function patch(ingredientId: string, patch: Partial<Item>) {
     onChange(items.map((i) => (i.ingredientId === ingredientId ? { ...i, ...patch } : i)))
-  }
-
-  async function quickCreate() {
-    const name = query.trim()
-    if (!name) return
-    setBusy(true)
-    setError(null)
-    try {
-      const ing: Ingredient = { id: newId(), name, labelIds: [], defaultUnit: DEFAULT_UNIT }
-      await onCreate(ing)
-      onChange([...items, { ingredientId: ing.id, quantity: 1, unit: ing.defaultUnit }])
-      setQuery('')
-    } catch (e) {
-      setError((e as GitHubError).message ?? 'Could not create ingredient.')
-    } finally {
-      setBusy(false)
-    }
   }
 
   return (
@@ -117,11 +100,12 @@ export function IngredientPicker({ catalog, items, onChange, onCreate }: Props) 
         onChange={(e) => setQuery(e.target.value)}
       />
 
-      {error && <p className="flash flash--error">{error}</p>}
-
       {q && !exactExists && writeAccess && (
-        <button className="btn btn--primary btn--block" onClick={quickCreate} disabled={busy}>
-          {busy ? 'Creating…' : `Create “${query.trim()}”`}
+        <button
+          className="btn btn--primary btn--block"
+          onClick={() => onCreateNew(query.trim())}
+        >
+          Create “{query.trim()}” as a new item…
         </button>
       )}
 

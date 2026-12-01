@@ -169,6 +169,31 @@ export function ListAssemble() {
     setDraftState((d) => ({ ...d, recipes: d.recipes.filter((g) => g.recipeId !== recipeId) }))
   }
 
+  /** Open the item editor to create `itemName`; the autosaved draft is restored on return. */
+  function createItem(itemName: string) {
+    navigate(`/ingredients/new?returnTo=${encodeURIComponent('/lists/new')}&name=${encodeURIComponent(itemName)}`)
+  }
+
+  // Returning from the item editor: attach the freshly created ingredient (if any) to the
+  // user's items, then strip the marker so a refresh starts clean.
+  const createdHandled = useRef(false)
+  useEffect(() => {
+    if (!params.has('created') || createdHandled.current || !ingredients.data) return
+    createdHandled.current = true
+    const createdId = params.get('created')
+    if (createdId) {
+      const ing = ingredients.data.find((i) => i.id === createdId)
+      if (ing) {
+        setDraftState((d) =>
+          d.items.some((it) => it.ingredientId === ing.id)
+            ? d
+            : { ...d, items: [...d.items, { ingredientId: ing.id, quantity: 1, unit: ing.defaultUnit }] },
+        )
+      }
+    }
+    navigate('/lists/new', { replace: true })
+  }, [params, ingredients.data, navigate])
+
   /** Leave the builder: flatten to the final ingredient-only list and show it for review. */
   function goReview() {
     const items = effectiveItems(draft.items, draft.recipes).sort((a, b) =>
@@ -413,7 +438,7 @@ export function ListAssemble() {
               catalog={ingredients.data ?? []}
               items={draft.items}
               onChange={(items) => setDraftState((d) => ({ ...d, items }))}
-              onCreate={(ing) => ingredients.commit(appendOp(ing), `Add ingredient: ${ing.name}`)}
+              onCreateNew={createItem}
             />
           </div>
 
