@@ -720,6 +720,7 @@ button.listcard {
   list-style: none;
   margin: 0;
   padding: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -813,6 +814,7 @@ button.listcard {
 
 /* ---------- disclosure ---------- */
 .disclosure {
+  width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg);

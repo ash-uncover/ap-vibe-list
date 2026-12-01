@@ -67,11 +67,27 @@ persist a reordered array. That order drives grouping in the shopping view.
 **A list has two view modes, each its own screen.** *Creation / edition* adds items and
 recipes and shows the recipes; *consumption* is read-only shopping (tick / complete / reopen)
 with items grouped by label. Both editing paths share one builder so they stay consistent:
-`ListBuilder` (`src/components/ListBuilder.tsx`) — name, item picker, attach-recipe, recipe
-groups, final-list preview — is used by the creation wizard `ListAssemble` (`lists/new`, its
-*build* step) and the dedicated edit screen `ListEdit` (`lists/:id/edit`, modelled on
-`BundleEdit`). The consumption screen `ListShop` (`lists/:id`) does **no** inline editing; it
-links to `lists/:id/edit` via an **Edit list** button. **Delete** lives on the edit screen.
+`ListBuilder` (`src/components/ListBuilder.tsx`) is used by the creation wizard `ListAssemble`
+(`lists/new`, its *build* step) and the dedicated edit screen `ListEdit` (`lists/:id/edit`,
+modelled on `BundleEdit`). It is laid out in three sections so the add controls stay near the
+top however long the list grows: **Details** (name), **Add to the list** (the ingredient
+search `IngredientSearch` + the recipe selector), and **In the list** (the chosen items
+`SelectedItems`, attached recipes `RecipeGroups`, and the summed final-list preview). The
+consumption screen `ListShop` (`lists/:id`) does **no** inline editing; it links to
+`lists/:id/edit` via an **Edit list** button. **Delete** lives on the edit screen.
+
+**Recipes are a persistent part of a list.** Attaching a recipe adds an `AttachedRecipe`
+(snapshot of the recipe's items at attach time) to `ShoppingList.recipes`; creation keeps them
+(it does **not** flatten to `recipes: []`), so the edit screen always shows the recipes used
+with their ingredients listed below each. The effective shopping quantities are a plain **sum**:
+per (ingredient, unit), `effectiveItems` (`src/github/model.ts`) adds up the user items and all
+recipe items. Attaching a recipe just adds its ingredients on top — it does not reconcile
+against what's already on the list (an earlier `max(user, Σrecipes)` was removed). Both flows
+end in the same **review** pass (`ListReview`, `src/components/ListReview.tsx`) before
+committing — a "tick what you already have" confirmation over the summed list that seeds the
+list's `bought` set (creation starts empty; editing seeds from the current bought so shopping
+progress is preserved). Quantities are edited in the builder, not in review. So creation is
+`template → build → review → Create` and editing is `build → review → Save`.
 
 **Shopping view groups by label.** `ListShop` (consumption only) categorizes the checklist as
 `label > ingredient` in collapsible sections, ordered by the user-defined label order; each
@@ -85,9 +101,10 @@ The Items list (`IngredientsList`) flags any ingredient with **0 or more than 1 
 warning icon, since those don't group cleanly in the shopping view (an unlabeled item lands in
 "Other", a multi-labelled one groups under only its primary label).
 
-**Creating items from a builder.** The `IngredientPicker` (used by `BundleEdit`, `ListAssemble`,
-`ListEdit`) does not quick-create ingredients inline — that gave a name but no labels or unit.
-Instead, when the typed name isn't in the catalog it offers **Create “…” as a new item…**, which
+**Creating items from a builder.** The catalog search (`IngredientSearch`, used standalone by
+`ListBuilder` and inside `IngredientPicker` by `BundleEdit`) does not quick-create ingredients
+inline — that gave a name but no labels or unit. Instead, when the typed name isn't in the
+catalog it offers **Create “…” as a new item…**, which
 routes to the full ingredient editor (`IngredientEdit`) via
 `/ingredients/new?returnTo=<builderPath>&name=<typed>`. The editor seeds the name, lets the user
 set labels and a unit, and on **Save** returns to `returnTo` with `?created=<newId>` (on **Cancel**,
