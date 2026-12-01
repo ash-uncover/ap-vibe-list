@@ -55,6 +55,10 @@ test.describe('shopping view — grouped by label', () => {
 
     // Items no longer repeat their label inside the row — the group header carries it.
     await expect(page.locator('.check__chips')).toHaveCount(0)
+
+    // Consumption mode is read-only shopping: no inline editor, just an "Edit list" link out.
+    await expect(page.getByPlaceholder('Search the catalog')).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Edit list' })).toBeVisible()
   })
 
   test('label groups are collapsible', async ({ page }) => {
