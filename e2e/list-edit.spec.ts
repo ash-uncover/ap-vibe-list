@@ -36,9 +36,11 @@ test.describe('dedicated list edit', () => {
     await expect(page.getByRole('heading', { name: 'Edit list' })).toBeVisible()
     await expect(page.getByRole('textbox', { name: 'List name' })).toHaveValue('Weekend shop')
 
-    // Add an existing catalog item and save.
+    // Add an existing catalog item, then review and save.
     await page.getByPlaceholder('Search the catalog').fill('Bread')
     await page.locator('.picker__add', { hasText: 'Bread' }).click()
+    await page.getByRole('button', { name: 'Review list' }).click()
+    await expect(page.getByRole('heading', { name: 'Review list' })).toBeVisible()
     await page.getByRole('button', { name: 'Save' }).click()
 
     // Back on the consumption view, grouped by label — the new item now shows.
@@ -93,7 +95,8 @@ test.describe('dedicated list edit', () => {
     await expect(page.getByRole('textbox', { name: 'List name' })).toHaveValue('Weekend shop')
     await expect(page.locator('.picker__name')).toContainText(['Carrot', 'Yogurt'])
 
-    // Save, then confirm the item persisted on the list.
+    // Review and save, then confirm the item persisted on the list.
+    await page.getByRole('button', { name: 'Review list' }).click()
     await page.getByRole('button', { name: 'Save' }).click()
     await expect(page.getByRole('heading', { name: 'Weekend shop' })).toBeVisible()
 
@@ -102,6 +105,26 @@ test.describe('dedicated list edit', () => {
     const lists = await readCollection<{ id: string; items: { ingredientId: string }[] }>(page, 'lists')
     const list = lists.find((l) => l.id === 'list1')!
     expect(list.items.map((it) => it.ingredientId)).toContain(yogurt.id)
+  })
+
+  test('editing goes through a review pass whose ticks persist as bought', async ({ page }) => {
+    await enterDemoWithData(page, seed())
+    await page.goto('lists/list1/edit')
+
+    // Build → Review (same pass as creation).
+    await page.getByRole('button', { name: 'Review list' }).click()
+    await expect(page.getByRole('heading', { name: 'Review list' })).toBeVisible()
+
+    // Tick "already have" for Carrot, then save.
+    await page.getByText('Carrot').click()
+    await page.getByRole('button', { name: 'Save' }).click()
+
+    // Back on the consumption view, Carrot shows as already bought (1/1).
+    await expect(page.getByRole('heading', { name: 'Weekend shop' })).toBeVisible()
+    await expect(page.locator('.shop__status')).toContainText('1/1 bought')
+
+    const lists = await readCollection<{ id: string; bought: string[] }>(page, 'lists')
+    expect(lists.find((l) => l.id === 'list1')!.bought).toEqual(['carrot|piece'])
   })
 
   test('delete a list from the edit screen', async ({ page }) => {

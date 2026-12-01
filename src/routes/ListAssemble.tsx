@@ -6,7 +6,6 @@ import {
   boughtKey,
   DEFAULT_UNIT,
   effectiveItems,
-  formatAmount,
   migrateList,
   newId,
   normalizeItem,
@@ -19,6 +18,7 @@ import {
 import type { GitHubError } from '../github/types'
 import { useCollection } from '../hooks/useCollection'
 import { ListBuilder } from '../components/ListBuilder'
+import { ListReview } from '../components/ListReview'
 import { ErrorNote, Loading, PageHead, ReadOnlyBanner } from '../components/ui'
 import { clearDraft, DRAFT_NEW_LIST, getDraft, setDraft } from '../storage/drafts'
 
@@ -314,7 +314,6 @@ export function ListAssemble() {
 
   // Step 3 — review the final shopping list before creating it.
   if (step === 'review' && review) {
-    const reviewBought = new Set(review.bought)
     const canCreate = review.items.length > 0
     return (
       <div className="stack">
@@ -330,36 +329,14 @@ export function ListAssemble() {
           add up across your items and any recipes; adjust them back in editing.
         </p>
 
-        <div className="box">
-          <div className="box__body">
-            {review.items.length === 0 ? (
-              <p className="muted">This list is empty.</p>
-            ) : (
-              <ul className="checklist">
-                {review.items.map((it) => {
-                  const key = boughtKey(it.ingredientId, it.unit)
-                  const ing = byId.get(it.ingredientId)
-                  const bought = reviewBought.has(key)
-                  return (
-                    <li key={key}>
-                      <label className={`check ${bought ? 'is-bought' : ''}`}>
-                        <input
-                          type="checkbox"
-                          checked={bought}
-                          onChange={() => toggleReviewBought(key)}
-                        />
-                        <span className="check__name">{ing?.name ?? 'Unknown item'}</span>
-                        <span className="check__amount">{formatAmount(it.quantity, it.unit)}</span>
-                      </label>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
+        <ListReview
+          items={review.items}
+          catalog={ingredients.data ?? []}
+          bought={review.bought}
+          onToggle={toggleReviewBought}
+        />
 
-            {saveError && <p className="flash flash--error">{saveError}</p>}
-          </div>
-        </div>
+        {saveError && <p className="flash flash--error">{saveError}</p>}
 
         <div className="actions">
           <button

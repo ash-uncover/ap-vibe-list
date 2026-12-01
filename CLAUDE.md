@@ -82,9 +82,12 @@ consumption screen `ListShop` (`lists/:id`) does **no** inline editing; it links
 with their ingredients listed below each. The effective shopping quantities are a plain **sum**:
 per (ingredient, unit), `effectiveItems` (`src/github/model.ts`) adds up the user items and all
 recipe items. Attaching a recipe just adds its ingredients on top — it does not reconcile
-against what's already on the list (an earlier `max(user, Σrecipes)` was removed). The review
-step of list creation is a read-only "tick what you already have" pass over that summed list;
-quantities are edited in the builder/edit screen, not there.
+against what's already on the list (an earlier `max(user, Σrecipes)` was removed). Both flows
+end in the same **review** pass (`ListReview`, `src/components/ListReview.tsx`) before
+committing — a "tick what you already have" confirmation over the summed list that seeds the
+list's `bought` set (creation starts empty; editing seeds from the current bought so shopping
+progress is preserved). Quantities are edited in the builder, not in review. So creation is
+`template → build → review → Create` and editing is `build → review → Save`.
 
 **Shopping view groups by label.** `ListShop` (consumption only) categorizes the checklist as
 `label > ingredient` in collapsible sections, ordered by the user-defined label order; each

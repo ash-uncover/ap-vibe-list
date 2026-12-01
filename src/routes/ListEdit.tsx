@@ -17,6 +17,7 @@ import {
 import type { GitHubError } from '../github/types'
 import { useCollection } from '../hooks/useCollection'
 import { ListBuilder } from '../components/ListBuilder'
+import { ListReview } from '../components/ListReview'
 import { CONFLICT_MSG, ErrorNote, Loading, PageHead, ReadOnlyBanner } from '../components/ui'
 import { clearDraft, draftListEditKey, getDraft, setDraft } from '../storage/drafts'
 
@@ -54,6 +55,10 @@ export function ListEdit() {
   const [busy, setBusy] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(restored != null)
+
+  // Editing mirrors creation: a build step, then a review pass before saving.
+  const [step, setStep] = useState<'build' | 'review'>('build')
+  const [review, setReview] = useState<{ items: Item[]; bought: string[] } | null>(null)
 
   const rawList = !lists.loading && lists.data ? lists.data.find((l) => l.id === id) : undefined
 
@@ -123,8 +128,39 @@ export function ListEdit() {
     )
   }
 
+  /** Leave the builder: flatten to the summed list and show it for review, seeding the ticks
+   *  from the list's current "bought" state so shopping progress is preserved. */
+  function goReview() {
+    const base = rawList ? migrateList(rawList, unitFor) : null
+    const eff = effectiveItems(items, attached).sort((a, b) =>
+      (byId.get(a.ingredientId)?.name ?? '').localeCompare(byId.get(b.ingredientId)?.name ?? ''),
+    )
+    const keys = new Set(eff.map((it) => boughtKey(it.ingredientId, it.unit)))
+    setReview({ items: eff, bought: (base?.bought ?? []).filter((k) => keys.has(k)) })
+    setSaveError(null)
+    setStep('review')
+  }
+
+  function backToBuild() {
+    setReview(null)
+    setStep('build')
+  }
+
+  function toggleReviewBought(key: string) {
+    setReview((r) =>
+      r
+        ? {
+            ...r,
+            bought: r.bought.includes(key)
+              ? r.bought.filter((k) => k !== key)
+              : [...r.bought, key],
+          }
+        : r,
+    )
+  }
+
   async function save() {
-    if (!client || !lists.data || !rawList) return
+    if (!client || !lists.data || !rawList || !review) return
     setBusy(true)
     setSaveError(null)
     try {
@@ -140,7 +176,7 @@ export function ListEdit() {
         completedAt: base.completedAt,
         items,
         recipes: attached,
-        bought: base.bought.filter((k) => keys.has(k)),
+        bought: review.bought.filter((k) => keys.has(k)),
       }
       await lists.commit(upsertOp(updated, rawList), `Update list: ${updated.name}`)
       clearDraft(draftKey)
@@ -171,6 +207,48 @@ export function ListEdit() {
   if (lists.data && !rawList) return <ErrorNote error="This list no longer exists." />
   if (!loaded || !rawList) return <Loading />
 
+  // Review step — confirm the summed list and ticks before saving.
+  if (step === 'review' && review) {
+    return (
+      <div className="stack">
+        <PageHead title="Review list" />
+        <ReadOnlyBanner />
+
+        <button type="button" className="btn btn--sm" onClick={backToBuild}>
+          ← Back to editing
+        </button>
+
+        <p className="muted">
+          {name.trim() || 'Shopping list'} — tick anything you already have. Quantities add up
+          across your items and any recipes; adjust them back in editing.
+        </p>
+
+        <ListReview
+          items={review.items}
+          catalog={ingredients.data ?? []}
+          bought={review.bought}
+          onToggle={toggleReviewBought}
+        />
+
+        {saveError && <p className="flash flash--error">{saveError}</p>}
+
+        <div className="actions">
+          <button
+            className="btn btn--primary"
+            onClick={save}
+            disabled={!writeAccess || busy}
+            title={writeAccess ? undefined : 'Read-only token'}
+          >
+            {busy ? 'Saving…' : 'Save'}
+          </button>
+          <button className="btn" onClick={backToBuild} disabled={busy}>
+            Back
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   const availableRecipes = (recipes.data ?? []).filter(
     (r) => !attached.some((g) => g.recipeId === r.id),
   )
@@ -198,11 +276,11 @@ export function ListEdit() {
       <div className="actions">
         <button
           className="btn btn--primary"
-          onClick={save}
+          onClick={goReview}
           disabled={!writeAccess || busy}
           title={writeAccess ? undefined : 'Read-only token'}
         >
-          {busy ? 'Saving…' : 'Save'}
+          Review list
         </button>
         <button className="btn" onClick={() => navigate(listPath)} disabled={busy}>
           Cancel
