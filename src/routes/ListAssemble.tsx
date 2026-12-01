@@ -6,7 +6,6 @@ import {
   boughtKey,
   DEFAULT_UNIT,
   effectiveItems,
-  formatAmount,
   migrateList,
   newId,
   normalizeItem,
@@ -19,8 +18,7 @@ import {
 } from '../github/model'
 import type { GitHubError } from '../github/types'
 import { useCollection } from '../hooks/useCollection'
-import { IngredientPicker } from '../components/IngredientPicker'
-import { RecipeGroups } from '../components/RecipeGroups'
+import { ListBuilder } from '../components/ListBuilder'
 import { ErrorNote, Loading, PageHead, ReadOnlyBanner } from '../components/ui'
 import { clearDraft, DRAFT_NEW_LIST, getDraft, setDraft } from '../storage/drafts'
 
@@ -402,9 +400,6 @@ export function ListAssemble() {
     (r) => !draft.recipes.some((g) => g.recipeId === r.id),
   )
   const effective = effectiveItems(draft.items, draft.recipes)
-  const effByName = [...effective].sort((a, b) =>
-    (byId.get(a.ingredientId)?.name ?? '').localeCompare(byId.get(b.ingredientId)?.name ?? ''),
-  )
 
   return (
     <div className="stack">
@@ -417,82 +412,20 @@ export function ListAssemble() {
         </button>
       )}
 
-      <div className="box">
-        <div className="box__body">
-          <label className="field">
-            <span className="field__label">List name</span>
-            <input
-              className="input"
-              autoFocus
-              value={draft.name}
-              onChange={(e) => setDraftState((d) => ({ ...d, name: e.target.value }))}
-              placeholder="e.g. Saturday shop"
-            />
-          </label>
+      <ListBuilder
+        name={draft.name}
+        onNameChange={(name) => setDraftState((d) => ({ ...d, name }))}
+        catalog={ingredients.data ?? []}
+        items={draft.items}
+        onItemsChange={(items) => setDraftState((d) => ({ ...d, items }))}
+        onCreateNew={createItem}
+        recipes={draft.recipes}
+        availableRecipes={recipeList}
+        onAttachRecipe={attachRecipe}
+        onDetachRecipe={detachRecipe}
+      />
 
-          <div className="field">
-            <span className="field__label">
-              Your items {draft.items.length > 0 && `(${draft.items.length})`}
-            </span>
-            <IngredientPicker
-              catalog={ingredients.data ?? []}
-              items={draft.items}
-              onChange={(items) => setDraftState((d) => ({ ...d, items }))}
-              onCreateNew={createItem}
-            />
-          </div>
-
-          {recipeList.length > 0 && (
-            <label className="field">
-              <span className="field__label">Add a recipe</span>
-              <select
-                className="input"
-                value=""
-                onChange={(e) => {
-                  attachRecipe(recipes.data?.find((r) => r.id === e.target.value))
-                  e.target.value = ''
-                }}
-              >
-                <option value="">Attach a recipe…</option>
-                {recipeList.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name} ({r.items.length})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          {draft.recipes.length > 0 && (
-            <div className="field">
-              <span className="field__label">Recipes</span>
-              <RecipeGroups
-                recipes={draft.recipes}
-                catalog={ingredients.data ?? []}
-                onDetach={detachRecipe}
-              />
-            </div>
-          )}
-
-          {effByName.length > 0 && (
-            <details className="disclosure">
-              <summary>Final list • {effByName.length} items</summary>
-              <ul className="rgroup__items disclosure__body">
-                {effByName.map((it) => (
-                  <li key={`${it.ingredientId}|${it.unit}`} className="rgroup__item">
-                    <span className="rgroup__item-name">
-                      {byId.get(it.ingredientId)?.name ?? 'Unknown item'}
-                    </span>
-                    <span className="rows__meta">{formatAmount(it.quantity, it.unit)}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-
-          {saveError && <p className="flash flash--error">{saveError}</p>}
-        </div>
-      </div>
+      {saveError && <p className="flash flash--error">{saveError}</p>}
 
       <div className="actions">
         <button

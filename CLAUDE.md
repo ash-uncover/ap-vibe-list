@@ -64,28 +64,39 @@ while editing an ingredient and committed to `labels.json` on save.
 labels screen shows labels in that order (not alphabetical) with move up/down controls that
 persist a reordered array. That order drives grouping in the shopping view.
 
+**A list has two view modes, each its own screen.** *Creation / edition* adds items and
+recipes and shows the recipes; *consumption* is read-only shopping (tick / complete / reopen)
+with items grouped by label. Both editing paths share one builder so they stay consistent:
+`ListBuilder` (`src/components/ListBuilder.tsx`) — name, item picker, attach-recipe, recipe
+groups, final-list preview — is used by the creation wizard `ListAssemble` (`lists/new`, its
+*build* step) and the dedicated edit screen `ListEdit` (`lists/:id/edit`, modelled on
+`BundleEdit`). The consumption screen `ListShop` (`lists/:id`) does **no** inline editing; it
+links to `lists/:id/edit` via an **Edit list** button. **Delete** lives on the edit screen.
+
 **Shopping view groups by label.** `ListShop` (consumption only) categorizes the checklist as
 `label > ingredient` in collapsible sections, ordered by the user-defined label order; each
 item goes under its primary label (the one earliest in that order among the labels it carries)
 with an **Other** bucket (always last) for unlabeled items. Only labels that have items are
-shown, and ingredients stay alphabetical within a group. List creation/edit screens keep a flat
-list.
+shown, and ingredients stay alphabetical within a group. It reads items/recipes straight from
+the committed list and keeps only the ticked set (`bought`) as working state. The creation and
+edit screens keep a flat list.
 
 The Items list (`IngredientsList`) flags any ingredient with **0 or more than 1 label** with a
 warning icon, since those don't group cleanly in the shopping view (an unlabeled item lands in
 "Other", a multi-labelled one groups under only its primary label).
 
 **Creating items from a builder.** The `IngredientPicker` (used by `BundleEdit`, `ListAssemble`,
-`ListShop`) does not quick-create ingredients inline — that gave a name but no labels or unit.
+`ListEdit`) does not quick-create ingredients inline — that gave a name but no labels or unit.
 Instead, when the typed name isn't in the catalog it offers **Create “…” as a new item…**, which
 routes to the full ingredient editor (`IngredientEdit`) via
 `/ingredients/new?returnTo=<builderPath>&name=<typed>`. The editor seeds the name, lets the user
 set labels and a unit, and on **Save** returns to `returnTo` with `?created=<newId>` (on **Cancel**,
 `?created=` — empty). The builder reads that marker on return to attach the new item (when an id is
-present) and strip the param. The builder's in-progress work survives the round trip: `ListAssemble`
-and `ListShop` already autosave their draft to `localStorage`; `BundleEdit` snapshots `{name, items}`
-to a `draftBundleKey` (`src/storage/drafts.ts`) just before navigating, restores it only when
-`created` is present, and clears it on return, save, or delete.
+present) and strip the param. The builder's in-progress work survives the round trip:
+`ListAssemble` autosaves its draft to `localStorage`; `BundleEdit` snapshots `{name, items}` to a
+`draftBundleKey` and `ListEdit` snapshots `{name, items, recipes}` to a `draftListEditKey`
+(`src/storage/drafts.ts`) just before navigating, restoring it only when `created` is present, and
+clearing it on return, save, or delete.
 
 
 ## Commands

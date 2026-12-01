@@ -10,6 +10,7 @@ import { BundlesList } from './routes/BundlesList'
 import { BundleEdit } from './routes/BundleEdit'
 import { ListsList } from './routes/ListsList'
 import { ListAssemble } from './routes/ListAssemble'
+import { ListEdit } from './routes/ListEdit'
 import { ListShop } from './routes/ListShop'
 
 export function App() {
@@ -44,6 +45,7 @@ export function App() {
         <Route path="lists" element={<ListsList />} />
         <Route path="lists/new" element={<ListAssemble />} />
         <Route path="lists/:id" element={<ListShop />} />
+        <Route path="lists/:id/edit" element={<ListEdit />} />
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
