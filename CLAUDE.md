@@ -67,11 +67,14 @@ persist a reordered array. That order drives grouping in the shopping view.
 **A list has two view modes, each its own screen.** *Creation / edition* adds items and
 recipes and shows the recipes; *consumption* is read-only shopping (tick / complete / reopen)
 with items grouped by label. Both editing paths share one builder so they stay consistent:
-`ListBuilder` (`src/components/ListBuilder.tsx`) — name, item picker, attach-recipe, recipe
-groups, final-list preview — is used by the creation wizard `ListAssemble` (`lists/new`, its
-*build* step) and the dedicated edit screen `ListEdit` (`lists/:id/edit`, modelled on
-`BundleEdit`). The consumption screen `ListShop` (`lists/:id`) does **no** inline editing; it
-links to `lists/:id/edit` via an **Edit list** button. **Delete** lives on the edit screen.
+`ListBuilder` (`src/components/ListBuilder.tsx`) is used by the creation wizard `ListAssemble`
+(`lists/new`, its *build* step) and the dedicated edit screen `ListEdit` (`lists/:id/edit`,
+modelled on `BundleEdit`). It is laid out in three sections so the add controls stay near the
+top however long the list grows: **Details** (name), **Add to the list** (the ingredient
+search `IngredientSearch` + the recipe selector), and **In the list** (the chosen items
+`SelectedItems`, attached recipes `RecipeGroups`, and the summed final-list preview). The
+consumption screen `ListShop` (`lists/:id`) does **no** inline editing; it links to
+`lists/:id/edit` via an **Edit list** button. **Delete** lives on the edit screen.
 
 **Recipes are a persistent part of a list.** Attaching a recipe adds an `AttachedRecipe`
 (snapshot of the recipe's items at attach time) to `ShoppingList.recipes`; creation keeps them
@@ -95,9 +98,10 @@ The Items list (`IngredientsList`) flags any ingredient with **0 or more than 1 
 warning icon, since those don't group cleanly in the shopping view (an unlabeled item lands in
 "Other", a multi-labelled one groups under only its primary label).
 
-**Creating items from a builder.** The `IngredientPicker` (used by `BundleEdit`, `ListAssemble`,
-`ListEdit`) does not quick-create ingredients inline — that gave a name but no labels or unit.
-Instead, when the typed name isn't in the catalog it offers **Create “…” as a new item…**, which
+**Creating items from a builder.** The catalog search (`IngredientSearch`, used standalone by
+`ListBuilder` and inside `IngredientPicker` by `BundleEdit`) does not quick-create ingredients
+inline — that gave a name but no labels or unit. Instead, when the typed name isn't in the
+catalog it offers **Create “…” as a new item…**, which
 routes to the full ingredient editor (`IngredientEdit`) via
 `/ingredients/new?returnTo=<builderPath>&name=<typed>`. The editor seeds the name, lets the user
 set labels and a unit, and on **Save** returns to `returnTo` with `?created=<newId>` (on **Cancel**,
