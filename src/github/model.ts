@@ -114,30 +114,22 @@ export function boughtKey(ingredientId: string, unit: Unit): string {
 
 /**
  * The actual shopping list, computed from user items + attached recipes.
- * Per (ingredient, unit): recipes sum among themselves, and user-added items cover
- * them — effective quantity = max(user, Σ recipes). Different units never combine.
+ * Quantities simply add up: per (ingredient, unit), effective quantity = Σ user items +
+ * Σ recipe items. Attaching a recipe adds its ingredients on top of whatever is already
+ * there — it does not try to reconcile against existing items. Different units never combine.
  */
 export function effectiveItems(items: Item[], recipes: AttachedRecipe[]): Item[] {
-  const user = new Map<string, number>()
-  for (const it of items) {
+  const totals = new Map<string, number>()
+  const add = (it: Item) => {
     const k = boughtKey(it.ingredientId, it.unit)
-    user.set(k, (user.get(k) ?? 0) + it.quantity)
+    totals.set(k, (totals.get(k) ?? 0) + it.quantity)
   }
-  const rec = new Map<string, number>()
-  for (const g of recipes) {
-    for (const it of g.items) {
-      const k = boughtKey(it.ingredientId, it.unit)
-      rec.set(k, (rec.get(k) ?? 0) + it.quantity)
-    }
-  }
+  for (const it of items) add(it)
+  for (const g of recipes) for (const it of g.items) add(it)
   const out: Item[] = []
-  for (const k of new Set([...user.keys(), ...rec.keys()])) {
+  for (const [k, quantity] of totals) {
     const sep = k.indexOf('|')
-    out.push({
-      ingredientId: k.slice(0, sep),
-      unit: k.slice(sep + 1) as Unit,
-      quantity: Math.max(user.get(k) ?? 0, rec.get(k) ?? 0),
-    })
+    out.push({ ingredientId: k.slice(0, sep), unit: k.slice(sep + 1) as Unit, quantity })
   }
   return out
 }

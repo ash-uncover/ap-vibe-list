@@ -73,6 +73,16 @@ groups, final-list preview — is used by the creation wizard `ListAssemble` (`l
 `BundleEdit`). The consumption screen `ListShop` (`lists/:id`) does **no** inline editing; it
 links to `lists/:id/edit` via an **Edit list** button. **Delete** lives on the edit screen.
 
+**Recipes are a persistent part of a list.** Attaching a recipe adds an `AttachedRecipe`
+(snapshot of the recipe's items at attach time) to `ShoppingList.recipes`; creation keeps them
+(it does **not** flatten to `recipes: []`), so the edit screen always shows the recipes used
+with their ingredients listed below each. The effective shopping quantities are a plain **sum**:
+per (ingredient, unit), `effectiveItems` (`src/github/model.ts`) adds up the user items and all
+recipe items. Attaching a recipe just adds its ingredients on top — it does not reconcile
+against what's already on the list (an earlier `max(user, Σrecipes)` was removed). The review
+step of list creation is a read-only "tick what you already have" pass over that summed list;
+quantities are edited in the builder/edit screen, not there.
+
 **Shopping view groups by label.** `ListShop` (consumption only) categorizes the checklist as
 `label > ingredient` in collapsible sections, ordered by the user-defined label order; each
 item goes under its primary label (the one earliest in that order among the labels it carries)

@@ -6,10 +6,10 @@ import {
   boughtKey,
   DEFAULT_UNIT,
   effectiveItems,
+  formatAmount,
   migrateList,
   newId,
   normalizeItem,
-  unitShort,
   type AttachedRecipe,
   type Bundle,
   type Ingredient,
@@ -208,14 +208,6 @@ export function ListAssemble() {
     setStep('build')
   }
 
-  function setReviewQty(index: number, quantity: number) {
-    setReview((r) =>
-      r
-        ? { ...r, items: r.items.map((it, i) => (i === index ? { ...it, quantity } : it)) }
-        : r,
-    )
-  }
-
   function toggleReviewBought(key: string) {
     setReview((r) =>
       r
@@ -234,15 +226,17 @@ export function ListAssemble() {
     setBusy(true)
     setSaveError(null)
     try {
-      const items = review.items.filter((it) => it.quantity > 0)
-      const keys = new Set(items.map((it) => boughtKey(it.ingredientId, it.unit)))
+      // Preserve the attached recipes on the list (they're shown and editable later); the
+      // effective shopping quantities are user items + recipe items summed. `bought` carries
+      // only the "already have" ticks for lines that still exist.
+      const keys = new Set(review.items.map((it) => boughtKey(it.ingredientId, it.unit)))
       const list: ShoppingList = {
         id: newId(),
         name: draft.name.trim() || 'Shopping list',
         status: 'active',
         createdAt: new Date().toISOString(),
-        items,
-        recipes: [],
+        items: draft.items,
+        recipes: draft.recipes,
         bought: review.bought.filter((k) => keys.has(k)),
       }
       await lists.commit(appendOp(list), `Create list: ${list.name}`)
@@ -318,10 +312,10 @@ export function ListAssemble() {
     )
   }
 
-  // Step 3 — review the final ingredient-only list before creating it.
+  // Step 3 — review the final shopping list before creating it.
   if (step === 'review' && review) {
     const reviewBought = new Set(review.bought)
-    const canCreate = review.items.some((it) => it.quantity > 0)
+    const canCreate = review.items.length > 0
     return (
       <div className="stack">
         <PageHead title="Review list" />
@@ -332,8 +326,8 @@ export function ListAssemble() {
         </button>
 
         <p className="muted">
-          {draft.name.trim() || 'Shopping list'} — adjust quantities or tick anything you
-          already have.
+          {draft.name.trim() || 'Shopping list'} — tick anything you already have. Quantities
+          add up across your items and any recipes; adjust them back in editing.
         </p>
 
         <div className="box">
@@ -342,32 +336,21 @@ export function ListAssemble() {
               <p className="muted">This list is empty.</p>
             ) : (
               <ul className="checklist">
-                {review.items.map((it, i) => {
+                {review.items.map((it) => {
                   const key = boughtKey(it.ingredientId, it.unit)
                   const ing = byId.get(it.ingredientId)
                   const bought = reviewBought.has(key)
                   return (
                     <li key={key}>
-                      <div className={`review-row ${bought ? 'is-bought' : ''}`}>
+                      <label className={`check ${bought ? 'is-bought' : ''}`}>
                         <input
                           type="checkbox"
-                          className="review-row__check"
                           checked={bought}
                           onChange={() => toggleReviewBought(key)}
-                          aria-label="Already have this"
                         />
-                        <span className="review-row__name">{ing?.name ?? 'Unknown item'}</span>
-                        <input
-                          className="input input--qty"
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={Number.isFinite(it.quantity) ? it.quantity : ''}
-                          onChange={(e) => setReviewQty(i, Number(e.target.value) || 0)}
-                          aria-label="Quantity"
-                        />
-                        <span className="rows__unit">{unitShort(it.unit)}</span>
-                      </div>
+                        <span className="check__name">{ing?.name ?? 'Unknown item'}</span>
+                        <span className="check__amount">{formatAmount(it.quantity, it.unit)}</span>
+                      </label>
                     </li>
                   )
                 })}
