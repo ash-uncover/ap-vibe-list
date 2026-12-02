@@ -1,6 +1,5 @@
 import { Link } from 'react-router'
-import { DATA_PATHS } from '../github/data'
-import type { Bundle, BundleKind } from '../github/model'
+import type { BundleKind } from '../github/model'
 import { useCollection } from '../hooks/useCollection'
 import { EmptyState, ErrorNote, Loading, PageHead, ReadOnlyBanner } from '../components/ui'
 
@@ -10,14 +9,14 @@ interface Props {
 
 const COPY = {
   recipe: {
-    path: DATA_PATHS.recipes,
+    entity: 'recipes',
     base: '/recipes',
     title: 'Recipes',
     emptyTitle: 'No recipes yet',
     emptyHint: 'A recipe is a set of ingredients that go together. Pick it when building a list and it pours its ingredients in.',
   },
   template: {
-    path: DATA_PATHS.templates,
+    entity: 'templates',
     base: '/templates',
     title: 'Templates',
     emptyTitle: 'No templates yet',
@@ -27,7 +26,7 @@ const COPY = {
 
 export function BundlesList({ kind }: Props) {
   const copy = COPY[kind]
-  const { data, loading, error, reload } = useCollection<Bundle>(copy.path)
+  const { data, loading, error, reload } = useCollection(copy.entity)
 
   const bundles = data
     ? [...data].filter((b) => b.kind === kind).sort((a, b) => a.name.localeCompare(b.name))

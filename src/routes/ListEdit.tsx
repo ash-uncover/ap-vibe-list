@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
-import { ConflictError, DATA_PATHS, removeOp, upsertOp } from '../github/data'
+import { ConflictError } from '../data/types'
 import {
   boughtKey,
   DEFAULT_UNIT,
@@ -10,7 +10,6 @@ import {
   normalizeItem,
   type AttachedRecipe,
   type Bundle,
-  type Ingredient,
   type Item,
   type ShoppingList,
 } from '../github/model'
@@ -33,9 +32,9 @@ export function ListEdit() {
   const [params] = useSearchParams()
   const { client, writeAccess } = useAuth()
 
-  const lists = useCollection<ShoppingList>(DATA_PATHS.lists)
-  const recipes = useCollection<Bundle>(DATA_PATHS.recipes)
-  const ingredients = useCollection<Ingredient>(DATA_PATHS.ingredients)
+  const lists = useCollection('lists')
+  const recipes = useCollection('recipes')
+  const ingredients = useCollection('ingredients')
 
   const selfPath = `/lists/${id}/edit`
   const listPath = `/lists/${id}`
@@ -178,7 +177,7 @@ export function ListEdit() {
         recipes: attached,
         bought: review.bought.filter((k) => keys.has(k)),
       }
-      await lists.commit(upsertOp(updated, rawList), `Update list: ${updated.name}`)
+      await lists.update(updated, rawList, `Update list: ${updated.name}`)
       clearDraft(draftKey)
       navigate(listPath)
     } catch (e) {
@@ -193,7 +192,7 @@ export function ListEdit() {
     setBusy(true)
     setSaveError(null)
     try {
-      await lists.commit(removeOp(rawList.id, rawList), `Delete list: ${rawList.name}`)
+      await lists.remove(rawList.id, rawList, `Delete list: ${rawList.name}`)
       clearDraft(draftKey)
       navigate('/lists')
     } catch (e) {

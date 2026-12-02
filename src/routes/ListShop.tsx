@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
-import { ConflictError, DATA_PATHS, upsertOp } from '../github/data'
+import { ConflictError } from '../data/types'
 import {
   boughtKey,
   DEFAULT_UNIT,
   effectiveItems,
   formatAmount,
   migrateList,
-  type Ingredient,
   type Item,
-  type Label,
   type ShoppingList,
 } from '../github/model'
 import type { GitHubError } from '../github/types'
@@ -23,9 +21,9 @@ export function ListShop() {
   const navigate = useNavigate()
   const { client, writeAccess } = useAuth()
 
-  const lists = useCollection<ShoppingList>(DATA_PATHS.lists)
-  const ingredients = useCollection<Ingredient>(DATA_PATHS.ingredients)
-  const labels = useCollection<Label>(DATA_PATHS.labels)
+  const lists = useCollection('lists')
+  const ingredients = useCollection('ingredients')
+  const labels = useCollection('labels')
 
   // In consumption mode the only working state is which lines are ticked — items and recipes
   // are read straight from the committed list (edits happen on the dedicated edit screen).
@@ -103,7 +101,7 @@ export function ListShop() {
         recipes: list.recipes,
         bought: bought.filter((k) => keys.has(k)),
       }
-      await lists.commit(upsertOp(updated, rawList), `${verb}: ${list.name}`)
+      await lists.update(updated, rawList, `${verb}: ${list.name}`)
       if (status === 'completed') {
         if (id) clearDraft(draftShopKey(id))
         navigate('/lists')

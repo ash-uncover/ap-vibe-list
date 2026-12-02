@@ -1,0 +1,208 @@
+import { getFile, putFile } from '../github/contents'
+import { getHeadSha } from '../github/repo'
+import type { GitHubClient } from '../github/client'
+import type { GitHubError } from '../github/types'
+import { appendOp, deepEqual, removeOp, upsertOp } from './ops'
+import {
+  ConflictError,
+  ENTITY_KINDS,
+  type CollectionState,
+  type Collections,
+  type DataService,
+  type EntityKind,
+} from './types'
+
+/** One JSON file per collection. GitHub-specific; a REST backend would map kinds to endpoints. */
+const DATA_PATHS: Record<EntityKind, string> = {
+  ingredients: 'data/ingredients.json',
+  labels: 'data/labels.json',
+  recipes: 'data/recipes.json',
+  templates: 'data/templates.json',
+  lists: 'data/lists.json',
+}
+
+interface Entry {
+  state: CollectionState<unknown>
+  sha: string | null
+  atHead: string | null
+}
+
+type Apply = (current: unknown[]) => unknown[] | null
+
+const INITIAL: CollectionState<unknown> = { items: null, loading: false, error: null }
+
+/**
+ * `DataService` backed by the GitHub Contents API. It is the single source of truth for the
+ * app's collections: it owns the in-memory cache (what `RepoData` used to hold), revalidates
+ * by the repo head commit, and performs optimistic read-modify-write with a git-style rebase.
+ * Demo mode works unchanged — it is constructed with a `MockGitHubClient`.
+ */
+export class GithubDataService implements DataService {
+  readonly #client: GitHubClient
+  readonly #cache = new Map<EntityKind, Entry>()
+  readonly #listeners = new Map<EntityKind, Set<() => void>>()
+  readonly #inFlight = new Map<EntityKind, Promise<void>>()
+  #head: string | null = null
+
+  constructor(client: GitHubClient) {
+    this.#client = client
+  }
+
+  #entry(kind: EntityKind): Entry {
+    let e = this.#cache.get(kind)
+    if (!e) {
+      e = { state: INITIAL, sha: null, atHead: null }
+      this.#cache.set(kind, e)
+    }
+    return e
+  }
+
+  #setState(kind: EntityKind, patch: Partial<CollectionState<unknown>>): void {
+    const e = this.#entry(kind)
+    e.state = { ...e.state, ...patch }
+    for (const l of this.#listeners.get(kind) ?? []) l()
+  }
+
+  getSnapshot<K extends EntityKind>(kind: K): CollectionState<Collections[K]> {
+    return this.#entry(kind).state as CollectionState<Collections[K]>
+  }
+
+  subscribe(kind: EntityKind, listener: () => void): () => void {
+    let set = this.#listeners.get(kind)
+    if (!set) {
+      set = new Set()
+      this.#listeners.set(kind, set)
+    }
+    set.add(listener)
+    return () => set.delete(listener)
+  }
+
+  /** GET the collection, update the cache, and notify. Throws on non-404 errors. */
+  async #fetchFresh(kind: EntityKind): Promise<{ items: unknown[]; sha: string | null }> {
+    const e = this.#entry(kind)
+    try {
+      const file = await getFile(this.#client, DATA_PATHS[kind])
+      const parsed = JSON.parse(file.text) as unknown
+      const items = Array.isArray(parsed) ? parsed : []
+      e.sha = file.sha
+      e.atHead = this.#head
+      this.#setState(kind, { items, loading: false, error: null })
+      return { items, sha: file.sha }
+    } catch (err) {
+      if ((err as GitHubError).status === 404) {
+        e.sha = null
+        e.atHead = this.#head
+        this.#setState(kind, { items: [], loading: false, error: null })
+        return { items: [], sha: null }
+      }
+      throw err
+    }
+  }
+
+  async #fetch(kind: EntityKind): Promise<void> {
+    this.#setState(kind, { loading: true, error: null })
+    try {
+      await this.#fetchFresh(kind)
+    } catch (err) {
+      this.#setState(kind, { loading: false, error: (err as GitHubError).message ?? 'Failed to load.' })
+    }
+  }
+
+  #run(kind: EntityKind): Promise<void> {
+    const existing = this.#inFlight.get(kind)
+    if (existing) return existing
+    const p = this.#fetch(kind).finally(() => this.#inFlight.delete(kind))
+    this.#inFlight.set(kind, p)
+    return p
+  }
+
+  load(kind: EntityKind): Promise<void> {
+    const e = this.#entry(kind)
+    if (e.state.items !== null && e.atHead === this.#head) return Promise.resolve()
+    return this.#run(kind)
+  }
+
+  reload(kind: EntityKind): Promise<void> {
+    return this.#run(kind)
+  }
+
+  async revalidate(): Promise<void> {
+    const head = await getHeadSha(this.#client)
+    if (head === this.#head) return
+    this.#head = head
+    const loaded = [...this.#cache.entries()]
+      .filter(([, e]) => e.state.items !== null)
+      .map(([k]) => k)
+    await Promise.all(loaded.map((k) => this.reload(k)))
+  }
+
+  /** Record a successful write: update `kind`, advance the head, re-stamp siblings as fresh. */
+  #advance(kind: EntityKind, next: unknown[], contentSha: string, commitSha: string | null): void {
+    const e = this.#entry(kind)
+    e.sha = contentSha
+    if (commitSha) this.#head = commitSha
+    e.atHead = this.#head
+    for (const [k, other] of this.#cache) if (k !== kind) other.atHead = this.#head
+    this.#setState(kind, { items: next, loading: false, error: null })
+  }
+
+  /** Optimistic read-modify-write with git-style rebase (see the old commitJson). */
+  async #commit(kind: EntityKind, apply: Apply, message: string): Promise<void> {
+    const e = this.#entry(kind)
+    if (e.state.items === null) await this.load(kind)
+    let items = this.#entry(kind).state.items ?? []
+    let sha = this.#entry(kind).sha
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const next = apply(items)
+      if (next === null) throw new ConflictError(items)
+      const text = JSON.stringify(next, null, 2) + '\n'
+      try {
+        const { contentSha, commitSha } = await putFile(this.#client, DATA_PATHS[kind], text, sha, message)
+        this.#advance(kind, next, contentSha, commitSha)
+        return
+      } catch (err) {
+        if ((err as GitHubError).status !== 409) throw err
+        const fresh = await this.#fetchFresh(kind) // pull latest, then re-apply (rebase)
+        items = fresh.items
+        sha = fresh.sha
+      }
+    }
+    throw new ConflictError(items)
+  }
+
+  create<K extends EntityKind>(kind: K, entity: Collections[K], message: string): Promise<void> {
+    return this.#commit(kind, appendOp(entity) as Apply, message)
+  }
+
+  update<K extends EntityKind>(
+    kind: K,
+    next: Collections[K],
+    base: Collections[K],
+    message: string,
+  ): Promise<void> {
+    return this.#commit(kind, upsertOp(next, base) as Apply, message)
+  }
+
+  remove<K extends EntityKind>(
+    kind: K,
+    id: string,
+    base: Collections[K],
+    message: string,
+  ): Promise<void> {
+    return this.#commit(kind, removeOp(id, base) as Apply, message)
+  }
+
+  replace<K extends EntityKind>(
+    kind: K,
+    next: Collections[K][],
+    base: Collections[K][],
+    message: string,
+  ): Promise<void> {
+    // Guard against a concurrent change: only overwrite if the collection still matches the
+    // array the change was derived from (rebase re-checks this against freshly pulled data).
+    const apply: Apply = (current) => (deepEqual(current, base) ? next : null)
+    return this.#commit(kind, apply, message)
+  }
+}
+
+export { DATA_PATHS, ENTITY_KINDS }

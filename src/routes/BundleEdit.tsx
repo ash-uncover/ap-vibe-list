@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
-import { ConflictError, DATA_PATHS, removeOp, upsertOp } from '../github/data'
-import { DEFAULT_UNIT, newId, normalizeItem, type Bundle, type BundleKind, type Ingredient, type Item } from '../github/model'
+import { ConflictError } from '../data/types'
+import { DEFAULT_UNIT, newId, normalizeItem, type Bundle, type BundleKind, type Item } from '../github/model'
 import type { GitHubError } from '../github/types'
 import { useCollection } from '../hooks/useCollection'
 import { IngredientPicker } from '../components/IngredientPicker'
@@ -19,8 +19,8 @@ interface BundleDraft {
 }
 
 const COPY = {
-  recipe: { path: DATA_PATHS.recipes, base: '/recipes', one: 'recipe' },
-  template: { path: DATA_PATHS.templates, base: '/templates', one: 'template' },
+  recipe: { entity: 'recipes', base: '/recipes', one: 'recipe' },
+  template: { entity: 'templates', base: '/templates', one: 'template' },
 } as const
 
 export function BundleEdit({ kind }: Props) {
@@ -31,8 +31,8 @@ export function BundleEdit({ kind }: Props) {
   const [params] = useSearchParams()
   const { client, writeAccess } = useAuth()
 
-  const bundles = useCollection<Bundle>(copy.path)
-  const ingredients = useCollection<Ingredient>(DATA_PATHS.ingredients)
+  const bundles = useCollection(copy.entity)
+  const ingredients = useCollection('ingredients')
 
   // The route the item editor returns to when creating an ingredient from the picker.
   const selfPath = isNew ? `${copy.base}/new` : `${copy.base}/${id}`
@@ -100,10 +100,11 @@ export function BundleEdit({ kind }: Props) {
     setSaveError(null)
     try {
       const next: Bundle = { id: existing?.id ?? newId(), name: trimmed, kind, items }
-      await bundles.commit(
-        upsertOp(next, existing ?? null),
-        `${existing ? 'Update' : 'Add'} ${copy.one}: ${trimmed}`,
-      )
+      if (existing) {
+        await bundles.update(next, existing, `Update ${copy.one}: ${trimmed}`)
+      } else {
+        await bundles.create(next, `Add ${copy.one}: ${trimmed}`)
+      }
       clearDraft(draftKey)
       navigate(copy.base)
     } catch (e) {
@@ -118,7 +119,7 @@ export function BundleEdit({ kind }: Props) {
     setBusy(true)
     setSaveError(null)
     try {
-      await bundles.commit(removeOp(existing.id, existing), `Delete ${copy.one}: ${existing.name}`)
+      await bundles.remove(existing.id, existing, `Delete ${copy.one}: ${existing.name}`)
       clearDraft(draftKey)
       navigate(copy.base)
     } catch (e) {

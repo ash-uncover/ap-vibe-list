@@ -1,16 +1,16 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
-import { ConflictError, DATA_PATHS, removeOp, upsertOp } from '../github/data'
-import type { Ingredient, Label } from '../github/model'
+import { ConflictError } from '../data/types'
+import type { Label } from '../github/model'
 import type { GitHubError } from '../github/types'
 import { useCollection } from '../hooks/useCollection'
 import { CONFLICT_MSG, EmptyState, ErrorNote, Loading, PageHead, ReadOnlyBanner } from '../components/ui'
 
 export function LabelsManage() {
   const { writeAccess } = useAuth()
-  const labels = useCollection<Label>(DATA_PATHS.labels)
-  const ingredients = useCollection<Ingredient>(DATA_PATHS.ingredients)
+  const labels = useCollection('labels')
+  const ingredients = useCollection('ingredients')
 
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null)
   const [mergingId, setMergingId] = useState<string | null>(null)
@@ -42,8 +42,9 @@ export function LabelsManage() {
     setBusyId(label.id)
     setActionError(null)
     try {
-      await labels.commit(
-        upsertOp({ ...label, name: trimmed }, label),
+      await labels.update(
+        { ...label, name: trimmed },
+        label,
         `Rename label: ${label.name} → ${trimmed}`,
       )
       setEditing(null)
@@ -68,17 +69,15 @@ export function LabelsManage() {
     setActionError(null)
     try {
       if (count > 0) {
-        await ingredients.commit(
-          (cur) =>
-            cur.map((i) =>
-              (i.labelIds ?? []).includes(label.id)
-                ? { ...i, labelIds: (i.labelIds ?? []).filter((x) => x !== label.id) }
-                : i,
-            ),
-          `Remove label from ingredients: ${label.name}`,
+        const base = ingredients.data ?? []
+        const next = base.map((i) =>
+          (i.labelIds ?? []).includes(label.id)
+            ? { ...i, labelIds: (i.labelIds ?? []).filter((x) => x !== label.id) }
+            : i,
         )
+        await ingredients.replace(next, base, `Remove label from ingredients: ${label.name}`)
       }
-      await labels.commit(removeOp(label.id, label), `Delete label: ${label.name}`)
+      await labels.remove(label.id, label, `Delete label: ${label.name}`)
     } catch (e) {
       fail(e)
     } finally {
@@ -98,16 +97,14 @@ export function LabelsManage() {
     setBusyId(from.id)
     setActionError(null)
     try {
-      await ingredients.commit(
-        (cur) =>
-          cur.map((i) => {
-            if (!(i.labelIds ?? []).includes(from.id)) return i
-            const merged = [...new Set((i.labelIds ?? []).map((x) => (x === from.id ? to.id : x)))]
-            return { ...i, labelIds: merged }
-          }),
-        `Merge label ${from.name} into ${to.name}`,
-      )
-      await labels.commit(removeOp(from.id, from), `Delete label: ${from.name}`)
+      const base = ingredients.data ?? []
+      const next = base.map((i) => {
+        if (!(i.labelIds ?? []).includes(from.id)) return i
+        const merged = [...new Set((i.labelIds ?? []).map((x) => (x === from.id ? to.id : x)))]
+        return { ...i, labelIds: merged }
+      })
+      await ingredients.replace(next, base, `Merge label ${from.name} into ${to.name}`)
+      await labels.remove(from.id, from, `Delete label: ${from.name}`)
       setMergingId(null)
     } catch (e) {
       fail(e)
@@ -121,14 +118,13 @@ export function LabelsManage() {
     setBusyId(label.id)
     setActionError(null)
     try {
-      await labels.commit((cur) => {
-        const i = cur.findIndex((l) => l.id === label.id)
-        const j = i + dir
-        if (i < 0 || j < 0 || j >= cur.length) return cur
-        const next = [...cur]
-        ;[next[i], next[j]] = [next[j], next[i]]
-        return next
-      }, `Reorder label: ${label.name}`)
+      const base = labels.data ?? []
+      const i = base.findIndex((l) => l.id === label.id)
+      const j = i + dir
+      if (i < 0 || j < 0 || j >= base.length) return
+      const next = [...base]
+      ;[next[i], next[j]] = [next[j], next[i]]
+      await labels.replace(next, base, `Reorder label: ${label.name}`)
     } catch (e) {
       fail(e)
     } finally {

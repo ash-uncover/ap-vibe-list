@@ -1,78 +1,53 @@
-import { useCallback, useEffect, useState } from 'react'
-import { useAuth } from '../auth/AuthContext'
-import { commitJson, ConflictError, loadJson, type Loaded } from '../github/data'
-import { useRepoData } from '../github/RepoData'
-import type { GitHubError } from '../github/types'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { useData } from '../data/DataServiceContext'
+import type { Collections, EntityKind } from '../data/types'
 
-export interface CollectionState<T> {
-  data: T[] | null
+export interface CollectionHandle<K extends EntityKind> {
+  data: Collections[K][] | null
   loading: boolean
   error: string | null
   reload: () => Promise<void>
-  /**
-   * Optimistic write: `apply` transforms the current array into the one to persist, or
-   * returns `null` to signal a conflict. Resolves once committed (the shared cache and head
-   * marker are updated); rejects with ConflictError (after refreshing the cache to the
-   * repo's latest) when the change clashes with a concurrent edit.
-   */
-  commit: (apply: (current: T[]) => T[] | null, message: string) => Promise<void>
+  create: (entity: Collections[K], message: string) => Promise<void>
+  update: (next: Collections[K], base: Collections[K], message: string) => Promise<void>
+  remove: (id: string, base: Collections[K], message: string) => Promise<void>
+  replace: (next: Collections[K][], base: Collections[K][], message: string) => Promise<void>
 }
 
 /**
- * Load a JSON collection from the repo, backed by the app-wide RepoData cache. Across
- * navigations the cache is served without refetching; a reload only happens when the repo's
- * head commit moves (see useRepoFreshness) or on an explicit reload()/commit().
+ * Bind a collection from the app-wide `DataService` to React. Reads come from the service's
+ * cached snapshot via `useSyncExternalStore` (shared across every screen, revalidated by the
+ * service); writes are the CRUD methods. The collection is addressed by entity kind, so the
+ * element type is inferred — `useCollection('lists')` is `ShoppingList`.
  */
-export function useCollection<T>(path: string): CollectionState<T> {
-  const { client } = useAuth()
-  const { headSha, peek, store, advance } = useRepoData()
+export function useCollection<K extends EntityKind>(kind: K): CollectionHandle<K> {
+  const service = useData()
 
-  const entry = peek(path)
-  const data = (entry?.loaded.items as T[] | undefined) ?? null
-  const isFresh = entry != null && entry.atHead === headSha
-
-  const [loading, setLoading] = useState(!isFresh)
-  const [error, setError] = useState<string | null>(null)
-
-  const reload = useCallback(async () => {
-    if (!client) return
-    setLoading(true)
-    setError(null)
-    try {
-      store(path, await loadJson<T>(client, path))
-    } catch (e) {
-      setError((e as GitHubError).message ?? 'Failed to load.')
-    } finally {
-      setLoading(false)
-    }
-  }, [client, path, store])
-
-  // Fetch when the collection is missing or stale (head moved); otherwise serve the cache.
-  useEffect(() => {
-    if (!client) return
-    const cur = peek(path)
-    if (cur && cur.atHead === headSha) {
-      setLoading(false)
-      return
-    }
-    reload()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, path, headSha])
-
-  const commit = useCallback(
-    async (apply: (current: T[]) => T[] | null, message: string) => {
-      if (!client) throw new Error('Not authenticated.')
-      const base = (peek(path)?.loaded as Loaded<T> | undefined) ?? { items: [], sha: null }
-      try {
-        const { loaded, commitSha } = await commitJson<T>(client, path, base, apply, message)
-        advance(path, loaded, commitSha)
-      } catch (e) {
-        if (e instanceof ConflictError) store(path, e.latest)
-        throw e
-      }
-    },
-    [client, path, peek, store, advance],
+  const state = useSyncExternalStore(
+    useCallback((cb) => service.subscribe(kind, cb), [service, kind]),
+    () => service.getSnapshot(kind),
   )
 
-  return { data, loading, error, reload, commit }
+  useEffect(() => {
+    service.load(kind)
+  }, [service, kind])
+
+  return {
+    data: state.items,
+    loading: state.loading,
+    error: state.error,
+    reload: useCallback(() => service.reload(kind), [service, kind]),
+    create: useCallback((entity, message) => service.create(kind, entity, message), [service, kind]),
+    update: useCallback(
+      (next, base, message) => service.update(kind, next, base, message),
+      [service, kind],
+    ),
+    remove: useCallback(
+      (id, base, message) => service.remove(kind, id, base, message),
+      [service, kind],
+    ),
+    replace: useCallback(
+      (next, base, message) => service.replace(kind, next, base, message),
+      [service, kind],
+    ),
+  }
 }
