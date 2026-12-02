@@ -1,13 +1,12 @@
 import { Link } from 'react-router'
 import { useMemo } from 'react'
-import { DATA_PATHS } from '../github/data'
-import { ingredientLabelNames, normalizeUnit, unitLabel, type Ingredient, type Label } from '../github/model'
+import { ingredientLabelNames, normalizeUnit, unitLabel } from '../github/model'
 import { useCollection } from '../hooks/useCollection'
 import { Chip, EmptyState, ErrorNote, Loading, PageHead, ReadOnlyBanner } from '../components/ui'
 
 export function IngredientsList() {
-  const { data, loading, error, reload } = useCollection<Ingredient>(DATA_PATHS.ingredients)
-  const labels = useCollection<Label>(DATA_PATHS.labels)
+  const { data, loading, error, reload } = useCollection('ingredients')
+  const labels = useCollection('labels')
 
   const byId = useMemo(
     () => new Map((labels.data ?? []).map((l) => [l.id, l] as const)),

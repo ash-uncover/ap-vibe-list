@@ -42,13 +42,34 @@ deployed to **GitHub Pages**, that authenticates with a **GitHub PAT** and opera
 | `src/main.tsx`   | Entry point; mounts Router with `basename={BASE_PATH}`.               |
 | `src/App.tsx`    | Route table.                                                          |
 | `src/auth/`      | PAT login, `localStorage` persistence, write-access detection, context.|
-| `src/github/`    | `client.ts` (thin authenticated `fetch` wrapper) + Contents API helpers.|
+| `src/data/`      | `DataService` abstraction (interface + GitHub impl) — all reads/writes.|
+| `src/github/`    | GitHub transport: `client.ts` (`fetch` wrapper), Contents API, model.  |
 | `src/routes/`    | Screens. Add new features here as routes.                             |
+
+### Data access (`DataService`)
+
+All reads and writes go through the **`DataService`** abstraction in `src/data/`, so the
+storage backend can be swapped (e.g. a REST API) by providing one implementation:
+
+- `src/data/types.ts` — the `Collections` kind→entity map, `EntityKind`, `ConflictError`, and
+  the `DataService` interface: `list`-style reads via a cached, subscribable snapshot
+  (`getSnapshot`/`subscribe`/`load`/`reload`/`revalidate`) plus `create`/`update`/`remove` and
+  a batch `replace` (reorder, bulk re-point, multi-create). `message` is a human action label.
+- `src/data/GithubDataService.ts` — the GitHub-backed implementation. It is the single source
+  of truth: owns the in-memory cache (revalidated by the repo head commit) and does optimistic
+  read-modify-write with a git-style rebase, over `src/github/{contents,repo,client}`. It maps
+  each kind to `data/<kind>.json`. Demo mode is the same class built with a `MockGitHubClient`.
+- `src/data/DataServiceContext.tsx` — `DataServiceProvider` builds the service from the auth
+  client; `useData()` returns it.
+- `src/hooks/useCollection.ts` — binds a kind to React via `useSyncExternalStore`:
+  `useCollection('lists')` returns `{ data, loading, error, reload, create, update, remove,
+  replace }` (element type inferred from the kind). **Components never import from
+  `src/github/` for data** — they go through `useCollection`/`useData`.
 
 ### Data model
 
-Collections persist as JSON arrays in the repo under `data/` (`DATA_PATHS` in
-`src/github/data.ts`): `ingredients`, `labels`, `recipes`, `templates`, `lists`.
+Collections persist as JSON arrays in the repo under `data/`: `ingredients`, `labels`,
+`recipes`, `templates`, `lists`.
 
 **Labels are first-class objects.** `data/labels.json` holds `Label { id, name }`, and each
 ingredient references them by id (`Ingredient.labelIds: string[]`) — never by name. Renaming a
@@ -161,8 +182,9 @@ Work is driven by **GitHub issues** on `ash-uncover/ap-vibe-list` (public). The 
 ## How to add a feature
 
 1. Add a route under `src/routes/` and register it in `src/App.tsx`.
-2. Make all GitHub calls through `src/github/client.ts` so the PAT and base URL are applied
-   consistently — do not call `api.github.com` directly from components.
+2. Do all data access through `useCollection(kind)` / the `DataService` (`src/data/`) — never
+   call `api.github.com`, the `github/` client, or Contents helpers directly from components.
+   If a screen needs a new collection, add it to the `Collections` map in `src/data/types.ts`.
 3. For writes, check the auth context's write flag and disable the action when the token is
    read-only. Surface a clear reason, don't fail silently.
 4. Keep repository identity flowing from the resolved `REPO` — if you need another
@@ -186,6 +208,7 @@ Work is driven by **GitHub issues** on `ash-uncover/ap-vibe-list` (public). The 
 ## What not to do
 
 - Don't hardcode the owner/repo, the Pages URL, or `/<repo>/` paths outside `config.ts`.
-- Don't bypass the auth layer or the `github/` client.
+- Don't bypass the auth layer or the `DataService` (`src/data/`) — components read/write only
+  through `useCollection`/`useData`, never the `github/` client directly.
 - Don't add state-management, UI, or data libraries without a concrete need.
 - Don't switch the app to assume root-path hosting; it runs under a project subpath.

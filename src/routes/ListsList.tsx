@@ -1,5 +1,4 @@
 import { Link } from 'react-router'
-import { DATA_PATHS } from '../github/data'
 import { DEFAULT_UNIT, listProgress, migrateList, type ShoppingList } from '../github/model'
 import { useCollection } from '../hooks/useCollection'
 import { EmptyState, ErrorNote, Loading, PageHead, ReadOnlyBanner } from '../components/ui'
@@ -32,7 +31,7 @@ function ListCard({ list }: { list: ShoppingList }) {
 }
 
 export function ListsList() {
-  const { data, loading, error, reload } = useCollection<ShoppingList>(DATA_PATHS.lists)
+  const { data, loading, error, reload } = useCollection('lists')
 
   const active = data ? data.filter((l) => l.status === 'active') : []
   const completed = data ? data.filter((l) => l.status === 'completed') : []

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
-import { appendOp, DATA_PATHS } from '../github/data'
 import {
   boughtKey,
   DEFAULT_UNIT,
@@ -11,7 +10,6 @@ import {
   normalizeItem,
   type AttachedRecipe,
   type Bundle,
-  type Ingredient,
   type Item,
   type ShoppingList,
 } from '../github/model'
@@ -44,10 +42,10 @@ export function ListAssemble() {
   const fromId = params.get('from')
   const { client, writeAccess } = useAuth()
 
-  const lists = useCollection<ShoppingList>(DATA_PATHS.lists)
-  const templates = useCollection<Bundle>(DATA_PATHS.templates)
-  const recipes = useCollection<Bundle>(DATA_PATHS.recipes)
-  const ingredients = useCollection<Ingredient>(DATA_PATHS.ingredients)
+  const lists = useCollection('lists')
+  const templates = useCollection('templates')
+  const recipes = useCollection('recipes')
+  const ingredients = useCollection('ingredients')
 
   const initial = useMemo<PersistedDraft | null>(() => {
     const d = getDraft<Partial<PersistedDraft>>(DRAFT_NEW_LIST)
@@ -239,7 +237,7 @@ export function ListAssemble() {
         recipes: draft.recipes,
         bought: review.bought.filter((k) => keys.has(k)),
       }
-      await lists.commit(appendOp(list), `Create list: ${list.name}`)
+      await lists.create(list, `Create list: ${list.name}`)
       clearDraft(DRAFT_NEW_LIST)
       navigate(`/lists/${list.id}`)
     } catch (e) {

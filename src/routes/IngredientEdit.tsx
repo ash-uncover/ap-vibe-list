@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
-import { ConflictError, DATA_PATHS, removeOp, upsertOp } from '../github/data'
+import { ConflictError } from '../data/types'
 import { DEFAULT_UNIT, newId, normalizeUnit, UNITS, type Ingredient, type Label, type Unit } from '../github/model'
 import type { GitHubError } from '../github/types'
 import { useCollection } from '../hooks/useCollection'
@@ -17,8 +17,9 @@ export function IngredientEdit() {
   // attaches it. Only meaningful while creating a new ingredient.
   const returnTo = isNew ? params.get('returnTo') : null
   const { client, writeAccess } = useAuth()
-  const { data, loading, error, reload, commit } = useCollection<Ingredient>(DATA_PATHS.ingredients)
-  const labels = useCollection<Label>(DATA_PATHS.labels)
+  const { data, loading, error, reload, create, update, remove: removeIngredient } =
+    useCollection('ingredients')
+  const labels = useCollection('labels')
 
   const [name, setName] = useState(isNew ? (params.get('name') ?? '') : '')
   const [labelIds, setLabelIds] = useState<string[]>([])
@@ -120,10 +121,16 @@ export function IngredientEdit() {
     try {
       // Persist any labels created during this edit before referencing them.
       if (pendingLabels.length > 0) {
-        await labels.commit((cur) => {
-          const ids = new Set(cur.map((l) => l.id))
-          return [...cur, ...pendingLabels.filter((l) => !ids.has(l.id))]
-        }, `Add label${pendingLabels.length > 1 ? 's' : ''}: ${pendingLabels.map((l) => l.name).join(', ')}`)
+        const existingIds = new Set((labels.data ?? []).map((l) => l.id))
+        const nextLabels = [
+          ...(labels.data ?? []),
+          ...pendingLabels.filter((l) => !existingIds.has(l.id)),
+        ]
+        await labels.replace(
+          nextLabels,
+          labels.data ?? [],
+          `Add label${pendingLabels.length > 1 ? 's' : ''}: ${pendingLabels.map((l) => l.name).join(', ')}`,
+        )
         setPendingLabels([])
       }
       const next: Ingredient = {
@@ -132,10 +139,11 @@ export function IngredientEdit() {
         labelIds,
         defaultUnit,
       }
-      await commit(
-        upsertOp(next, existing ?? null),
-        `${existing ? 'Update' : 'Add'} ingredient: ${trimmed}`,
-      )
+      if (existing) {
+        await update(next, existing, `Update ingredient: ${trimmed}`)
+      } else {
+        await create(next, `Add ingredient: ${trimmed}`)
+      }
       // Returning to a builder: hand back the new id so it attaches the item; otherwise go
       // to the ingredients list as usual.
       navigate(returnTo ? `${returnTo}?created=${next.id}` : '/ingredients')
@@ -151,7 +159,7 @@ export function IngredientEdit() {
     setBusy(true)
     setSaveError(null)
     try {
-      await commit(removeOp(existing.id, existing), `Delete ingredient: ${existing.name}`)
+      await removeIngredient(existing.id, existing, `Delete ingredient: ${existing.name}`)
       navigate('/ingredients')
     } catch (e) {
       setSaveError(e instanceof ConflictError ? CONFLICT_MSG : ((e as GitHubError).message ?? 'Delete failed.'))

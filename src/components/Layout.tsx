@@ -1,28 +1,20 @@
 import { useEffect } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
-import { getHeadSha } from '../github/repo'
-import { useRepoData } from '../github/RepoData'
+import { useData } from '../data/DataServiceContext'
 import { BottomNav } from './BottomNav'
 
 export function Layout() {
   const { client, logout } = useAuth()
-  const { setHead } = useRepoData()
+  const data = useData()
   const { pathname } = useLocation()
 
-  // On every navigation, cheaply check the repo's head commit. When it moved, cached
-  // collections become stale and useCollection refetches them; an unchanged head means the
-  // cache is served without a network round-trip.
+  // On every navigation, let the data service cheaply revalidate (it checks the repo head and
+  // refreshes any cached collection that moved; an unchanged head is a no-op served from cache).
   useEffect(() => {
     if (!client) return
-    let cancelled = false
-    getHeadSha(client).then((sha) => {
-      if (!cancelled && sha) setHead(sha)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [client, pathname, setHead])
+    data.revalidate()
+  }, [client, pathname, data])
 
   return (
     <>
