@@ -9,6 +9,11 @@ export interface CollectionHandle<K extends EntityKind> {
   reload: () => Promise<void>
   create: (entity: Collections[K], message: string) => Promise<void>
   update: (next: Collections[K], base: Collections[K], message: string) => Promise<void>
+  updateWith: (
+    id: string,
+    change: (current: Collections[K]) => Collections[K],
+    message: string,
+  ) => Promise<void>
   remove: (id: string, base: Collections[K], message: string) => Promise<void>
   replace: (next: Collections[K][], base: Collections[K][], message: string) => Promise<void>
 }
@@ -39,6 +44,10 @@ export function useCollection<K extends EntityKind>(kind: K): CollectionHandle<K
     create: useCallback((entity, message) => service.create(kind, entity, message), [service, kind]),
     update: useCallback(
       (next, base, message) => service.update(kind, next, base, message),
+      [service, kind],
+    ),
+    updateWith: useCallback(
+      (id, change, message) => service.updateWith(kind, id, change, message),
       [service, kind],
     ),
     remove: useCallback(

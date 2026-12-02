@@ -87,6 +87,18 @@ export interface DataService {
     base: Collections[K],
     message: string,
   ): Promise<void>
+  /**
+   * Update one entity by id with a transform that is **re-applied against the freshest data** on
+   * a concurrent change, so edits to different fields merge instead of conflicting. Use this for
+   * fields multiple users touch in parallel (e.g. a list's `bought` ticks). Throws `ConflictError`
+   * only if the entity has been deleted.
+   */
+  updateWith<K extends EntityKind>(
+    kind: K,
+    id: string,
+    change: (current: Collections[K]) => Collections[K],
+    message: string,
+  ): Promise<void>
   remove<K extends EntityKind>(
     kind: K,
     id: string,

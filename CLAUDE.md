@@ -110,13 +110,17 @@ label; it links to the editor via an **Edit list** button. **Delete** lives on t
 
 **Every list action auto-saves immediately** (there is no Review/Save step — deferring writes
 caused sync issues). Both screens persist each change through a small coalescing
-`useAutosave` (`src/hooks/useAutosave.ts`, one write in flight, bursts collapsed): `ListShop`
-holds an optimistic `bought` set and writes on each tick/status change; `ListEdit` writes the
-full list on each add/remove/rename/quantity/recipe change. A concurrent-change `ConflictError`
-resyncs the screen from the latest and shows a notice. Creating a list (`ListAssemble`,
-`lists/new`) is the one explicit step: pick a name + starting point (blank, a template, or a
-`?from=<id>` clone) → **Create list** → it is created and you land in the live editor. The
-recipe/template and ingredient editors keep an explicit **Save**.
+`useAutosave` (`src/hooks/useAutosave.ts`, one write in flight, bursts collapsed). Writes use
+`DataService.updateWith(kind, id, change, msg)` — a transform **re-applied against the freshest
+data on a `409` rebase** — so parallel edits merge instead of clobbering. `ListShop` shows a
+**live, merged** view: the displayed ticks are the committed `bought` (kept fresh by the cache +
+the 5s remote poll) overlaid with `pending` (this user's unconfirmed toggles); each toggle merges
+onto the latest `bought`, a small effect prunes `pending` as the server catches up, and so two
+people ticking in parallel never lose each other's items and see each other's within ~5s.
+`ListEdit` merges name/items/recipes onto the freshest list while preserving its `bought`.
+Creating a list (`ListAssemble`, `lists/new`) is the one explicit step: pick a name + starting
+point (blank, a template, or a `?from=<id>` clone) → **Create list** → it is created and you land
+in the live editor. The recipe/template and ingredient editors keep an explicit **Save**.
 
 **Recipes are a persistent part of a list.** Attaching a recipe adds an `AttachedRecipe`
 (snapshot of the recipe's items at attach time) to `ShoppingList.recipes`; creation keeps them
@@ -133,8 +137,8 @@ bought.
 item goes under its primary label (the one earliest in that order among the labels it carries)
 with an **Other** bucket (always last) for unlabeled items. Only labels that have items are
 shown, and ingredients stay alphabetical within a group. It reads items/recipes straight from
-the committed list and keeps the ticked set (`bought`) as optimistic working state that
-auto-saves on each tick. The edit screen keeps a flat list.
+the committed list and shows a live, merged ticked set (see the auto-save paragraph above). The
+edit screen keeps a flat list.
 
 The Items list (`IngredientsList`) flags any ingredient with **0 or more than 1 label** with a
 warning icon, since those don't group cleanly in the shopping view (an unlabeled item lands in

@@ -245,6 +245,24 @@ export class GithubDataService implements DataService {
     return this.#commit(kind, upsertOp(next, base) as Apply, message)
   }
 
+  updateWith<K extends EntityKind>(
+    kind: K,
+    id: string,
+    change: (current: Collections[K]) => Collections[K],
+    message: string,
+  ): Promise<void> {
+    // The transform is re-run inside #commit's rebase loop against freshly pulled data, so
+    // concurrent edits to other fields of the same entity merge instead of conflicting.
+    const apply: Apply = (items) => {
+      const idx = items.findIndex((x) => (x as { id: string }).id === id)
+      if (idx < 0) return null // entity gone → genuine conflict
+      const next = items.slice()
+      next[idx] = change(items[idx] as Collections[K])
+      return next
+    }
+    return this.#commit(kind, apply, message)
+  }
+
   remove<K extends EntityKind>(
     kind: K,
     id: string,

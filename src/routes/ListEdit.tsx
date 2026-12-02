@@ -11,7 +11,6 @@ import {
   type AttachedRecipe,
   type Bundle,
   type Item,
-  type ShoppingList,
 } from '../github/model'
 import type { GitHubError } from '../github/types'
 import { useCollection } from '../hooks/useCollection'
@@ -74,36 +73,30 @@ export function ListEdit() {
     setSaving(true)
     setSaveError(null)
     try {
-      const base = migrateList(rawList, unitFor)
-      const keys = new Set(
-        effectiveItems(w.items, w.recipes).map((it) => boughtKey(it.ingredientId, it.unit)),
+      // Merge the editor's name/items/recipes onto the freshest list, preserving its `bought`
+      // (filtered to the new effective keys) so a concurrent shopper's ticks aren't clobbered.
+      await lists.updateWith(
+        rawList.id,
+        (fresh) => {
+          const keys = new Set(
+            effectiveItems(w.items, w.recipes).map((it) => boughtKey(it.ingredientId, it.unit)),
+          )
+          return {
+            ...fresh,
+            name: w.name.trim() || fresh.name,
+            items: w.items,
+            recipes: w.recipes,
+            bought: fresh.bought.filter((k) => keys.has(k)),
+          }
+        },
+        `Update list: ${w.name.trim() || rawList.name}`,
       )
-      const updated: ShoppingList = {
-        id: base.id,
-        name: w.name.trim() || base.name,
-        status: base.status,
-        createdAt: base.createdAt,
-        completedAt: base.completedAt,
-        items: w.items,
-        recipes: w.recipes,
-        bought: base.bought.filter((k) => keys.has(k)),
-      }
-      await lists.update(updated, rawList, `Update list: ${updated.name}`)
     } catch (e) {
-      if (e instanceof ConflictError) {
-        const freshRaw = (e.latest.items as ShoppingList[]).find((l) => l.id === id)
-        if (freshRaw) {
-          const fresh = migrateList(freshRaw, unitFor)
-          setName(fresh.name)
-          setItems(fresh.items)
-          setAttached(fresh.recipes)
-          setSaveError(CONFLICT_MSG)
-        } else {
-          setSaveError('This list was deleted in the repository.')
-        }
-      } else {
-        setSaveError((e as GitHubError).message ?? 'Save failed.')
-      }
+      setSaveError(
+        e instanceof ConflictError
+          ? 'This list was deleted in the repository.'
+          : ((e as GitHubError).message ?? 'Save failed.'),
+      )
     } finally {
       setSaving(false)
     }

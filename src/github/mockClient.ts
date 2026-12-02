@@ -71,7 +71,14 @@ export class MockGitHubClient extends GitHubClient {
       }
 
       if (method === 'PUT') {
-        const body = JSON.parse(String(init.body)) as { content: string }
+        const body = JSON.parse(String(init.body)) as { content: string; sha?: string }
+        // Enforce optimistic concurrency like GitHub: a stale base sha is a 409, which drives
+        // the data layer's rebase/merge. (A missing `sha` means "create".)
+        const existingRaw = localStorage.getItem(fileKey(filePath))
+        if (existingRaw && body.sha) {
+          const current = JSON.parse(existingRaw) as StoredFile
+          if (current.sha !== body.sha) throw conflict()
+        }
         const sha = crypto.randomUUID().replace(/-/g, '')
         const commit = crypto.randomUUID().replace(/-/g, '')
         localStorage.setItem(fileKey(filePath), JSON.stringify({ sha, content: body.content }))
@@ -87,6 +94,10 @@ export class MockGitHubClient extends GitHubClient {
 
 function notFound(): GitHubError {
   return { status: 404, message: 'Not Found (demo)' }
+}
+
+function conflict(): GitHubError {
+  return { status: 409, message: 'Conflict (demo): stale sha' }
 }
 
 // Re-exported so AuthContext can seed an empty file if ever needed.
