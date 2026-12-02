@@ -33,7 +33,8 @@ function b64(text: string): string {
 
 export class MockGitHubClient extends GitHubClient {
   constructor() {
-    super('demo')
+    // apiBase is irrelevant — this client overrides `request` and never hits the network.
+    super('demo', 'mock://local')
   }
 
   async request<T>(path: string, init: RequestInit = {}): Promise<T> {

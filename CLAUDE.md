@@ -9,25 +9,28 @@ template's scaffolding** — without breaking the four guarantees below.
 ## What this project is
 
 A client-side **React + React Router** app, built with **Vite**, written in **TypeScript**,
-deployed to **GitHub Pages**, that authenticates with a **GitHub PAT** and operates on a
-**single configured repository**. It started from `ap-vibe-template`.
+deployed to **GitHub Pages**, that authenticates with a **GitHub PAT** and reads/writes its
+data in a **user-selected GitHub repository** (chosen at login, separate from the app's own
+repo). It started from `ap-vibe-template`.
 
 ## The four guarantees — do not break these
 
-1. **One resolved repository reference.** `src/config.ts` resolves the target owner/repo
-   **automatically** — build-time `__APP_REPO__` (from `GITHUB_REPOSITORY` in the Action, or
-   the git remote in dev), with a `*.github.io` runtime fallback. Everything derives from
-   `REPO`: GitHub API URLs, the router `basename`, Vite's `base`, the storage key. Never
-   hardcode an owner/repo anywhere, and **do not reintroduce a hand-edited constant** — a
-   repo copied from this template must work with zero edits.
+1. **Two repository identities, neither hardcoded.** The **app repo** (where this is deployed)
+   is resolved **automatically** by `src/config.ts` — build-time `__APP_REPO__` (from
+   `GITHUB_REPOSITORY` in the Action, or the git remote in dev), with a `*.github.io` runtime
+   fallback. It drives hosting only: the router `basename`, Vite's `base`, and the localStorage
+   namespace (`STORAGE_KEY`/`REPO_KEY`). The **data repo** (where the collections live) is
+   **chosen by the user on the login screen** and remembered in localStorage; its GitHub API
+   base is built at runtime via `apiBaseFor(owner, repo)`. Never hardcode an owner/repo for
+   either — a repo copied from this template must work with zero edits, and any data repo must
+   work by just entering it.
 2. **PAT auth with read/write awareness.** All GitHub access goes through the token the
-   user provides. Features that write (commits, PRs, issues…) must be gated on detected
-   **write** access and disabled with an explanation when the token is read-only. Read
-   features must keep working with a read-only token. The scopes the app asks for are
-   resolved in `TOKEN_SCOPES` in `src/config.ts` (auto-selected by repo visibility —
-   `public_repo` public, `repo` private — and used to build the token-creation link).
-   **Widen them only if your app does more than repo-contents access, requesting the least
-   privilege that works**, and never hardcode a scope list elsewhere.
+   user provides, scoped to the chosen **data** repo. Features that write (commits, PRs, issues…)
+   must be gated on detected **write** access (the probed repo's `permissions.push`) and disabled
+   with an explanation when the token is read-only. Read features must keep working with a
+   read-only token. `TOKEN_SCOPES` in `src/config.ts` defaults to `repo` (the data repo's
+   visibility isn't known before a token exists; `repo` covers public + private). **Widen it
+   only if your app does more than repo-contents access**, and never hardcode a scope list.
 3. **Minimal dependencies.** Prefer native `fetch` and the existing `github/` helpers over
    new packages. Add a dependency only when it is clearly the right tool, and say why.
 4. **Pages-safe routing.** The app is served under `/<repo>/`. Use the Router `basename`
@@ -38,7 +41,7 @@ deployed to **GitHub Pages**, that authenticates with a **GitHub PAT** and opera
 
 | Path             | Responsibility                                                        |
 |------------------|-----------------------------------------------------------------------|
-| `src/config.ts`  | Resolves `REPO` automatically; derives `API_BASE`, scopes, URLs.      |
+| `src/config.ts`  | Resolves the app `REPO` (hosting); `apiBaseFor`/`parseRepoRef`/keys for the data repo.|
 | `src/main.tsx`   | Entry point; mounts Router with `basename={BASE_PATH}`.               |
 | `src/App.tsx`    | Route table.                                                          |
 | `src/auth/`      | PAT login, `localStorage` persistence, write-access detection, context.|
@@ -58,7 +61,10 @@ storage backend can be swapped (e.g. a REST API) by providing one implementation
 - `src/data/GithubDataService.ts` — the GitHub-backed implementation. It is the single source
   of truth: owns the in-memory cache (revalidated by the repo head commit) and does optimistic
   read-modify-write with a git-style rebase, over `src/github/{contents,repo,client}`. It maps
-  each kind to `data/<kind>.json`. Demo mode is the same class built with a `MockGitHubClient`.
+  each kind to a **root-level** `<kind>.json` in the **data repo** chosen at login (a dedicated
+  data repo keeps its collections at the root — see `ash-uncover/data-list-shopping`). An empty
+  repo just works: a missing file reads as an empty collection, and the first write creates it.
+  Demo mode is the same class built with a `MockGitHubClient`.
 - `src/data/DataServiceContext.tsx` — `DataServiceProvider` builds the service from the auth
   client; `useData()` returns it.
 - `src/hooks/useCollection.ts` — binds a kind to React via `useSyncExternalStore`:
@@ -68,10 +74,11 @@ storage backend can be swapped (e.g. a REST API) by providing one implementation
 
 ### Data model
 
-Collections persist as JSON arrays in the repo under `data/`: `ingredients`, `labels`,
+Collections persist as JSON arrays at the root of the **data repo** (`<kind>.json`):
+`ingredients`, `labels`,
 `recipes`, `templates`, `lists`.
 
-**Labels are first-class objects.** `data/labels.json` holds `Label { id, name }`, and each
+**Labels are first-class objects.** `labels.json` holds `Label { id, name }`, and each
 ingredient references them by id (`Ingredient.labelIds: string[]`) — never by name. Renaming a
 label edits only the `Label` object, so the new name shows everywhere automatically. Resolve
 ids to names for display with `labelNames(ids, byId)` (`src/github/model.ts`). The

@@ -12,13 +12,13 @@ import {
   type EntityKind,
 } from './types'
 
-/** One JSON file per collection. GitHub-specific; a REST backend would map kinds to endpoints. */
+/** One JSON file per collection, at the data repo root. A REST backend would map to endpoints. */
 const DATA_PATHS: Record<EntityKind, string> = {
-  ingredients: 'data/ingredients.json',
-  labels: 'data/labels.json',
-  recipes: 'data/recipes.json',
-  templates: 'data/templates.json',
-  lists: 'data/lists.json',
+  ingredients: 'ingredients.json',
+  labels: 'labels.json',
+  recipes: 'recipes.json',
+  templates: 'templates.json',
+  lists: 'lists.json',
 }
 
 interface Entry {

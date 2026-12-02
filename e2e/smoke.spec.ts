@@ -5,6 +5,8 @@ test.describe('smoke', () => {
   test('shows the login screen when unauthenticated', async ({ page }) => {
     await page.goto('')
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+    // The data repository is chosen at login, alongside the token.
+    await expect(page.getByRole('textbox', { name: 'Data repository' })).toBeVisible()
     await expect(page.getByRole('button', { name: /demo mode/i })).toBeVisible()
   })
 

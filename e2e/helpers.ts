@@ -40,7 +40,7 @@ export async function enterDemoWithData(page: Page, data: SeedData = {}): Promis
     for (const [name, arr] of Object.entries(data)) {
       if (!arr) continue
       localStorage.setItem(
-        `${prefix}:mock:data/${name}.json`,
+        `${prefix}:mock:${name}.json`,
         JSON.stringify({ sha: 'seed', content: b64(JSON.stringify(arr)) }),
       )
     }
@@ -52,7 +52,7 @@ export async function readCollection<T = unknown>(page: Page, name: string): Pro
   return page.evaluate((name) => {
     const patKey = Object.keys(localStorage).find((k) => k.endsWith(':pat'))!
     const prefix = patKey.replace(/:pat$/, '')
-    const raw = localStorage.getItem(`${prefix}:mock:data/${name}.json`)
+    const raw = localStorage.getItem(`${prefix}:mock:${name}.json`)
     if (!raw) return []
     const { content } = JSON.parse(raw) as { content: string }
     return JSON.parse(decodeURIComponent(escape(atob(content))))
