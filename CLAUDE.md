@@ -95,17 +95,23 @@ while editing an ingredient and committed to `labels.json` on save.
 labels screen shows labels in that order (not alphabetical) with move up/down controls that
 persist a reordered array. That order drives grouping in the shopping view.
 
-**A list has two view modes, each its own screen.** *Creation / edition* adds items and
-recipes and shows the recipes; *consumption* is read-only shopping (tick / complete / reopen)
-with items grouped by label. Both editing paths share one builder so they stay consistent:
-`ListBuilder` (`src/components/ListBuilder.tsx`) is used by the creation wizard `ListAssemble`
-(`lists/new`, its *build* step) and the dedicated edit screen `ListEdit` (`lists/:id/edit`,
-modelled on `BundleEdit`). It is laid out in three sections so the add controls stay near the
-top however long the list grows: **Details** (name), **Add to the list** (the ingredient
+**A list has two screens, both auto-saving.** *Editing* (`ListEdit`, `lists/:id/edit`) uses the
+shared `ListBuilder` (`src/components/ListBuilder.tsx`) — three sections so the add controls stay
+near the top however long the list grows: **Details** (name), **Add to the list** (the ingredient
 search `IngredientSearch` + the recipe selector), and **In the list** (the chosen items
-`SelectedItems`, attached recipes `RecipeGroups`, and the summed final-list preview). The
-consumption screen `ListShop` (`lists/:id`) does **no** inline editing; it links to
-`lists/:id/edit` via an **Edit list** button. **Delete** lives on the edit screen.
+`SelectedItems`, attached recipes `RecipeGroups`, and the summed final-list preview). *Consumption*
+(`ListShop`, `lists/:id`) is read-only shopping — tick / complete / reopen, items grouped by
+label; it links to the editor via an **Edit list** button. **Delete** lives on the editor.
+
+**Every list action auto-saves immediately** (there is no Review/Save step — deferring writes
+caused sync issues). Both screens persist each change through a small coalescing
+`useAutosave` (`src/hooks/useAutosave.ts`, one write in flight, bursts collapsed): `ListShop`
+holds an optimistic `bought` set and writes on each tick/status change; `ListEdit` writes the
+full list on each add/remove/rename/quantity/recipe change. A concurrent-change `ConflictError`
+resyncs the screen from the latest and shows a notice. Creating a list (`ListAssemble`,
+`lists/new`) is the one explicit step: pick a name + starting point (blank, a template, or a
+`?from=<id>` clone) → **Create list** → it is created and you land in the live editor. The
+recipe/template and ingredient editors keep an explicit **Save**.
 
 **Recipes are a persistent part of a list.** Attaching a recipe adds an `AttachedRecipe`
 (snapshot of the recipe's items at attach time) to `ShoppingList.recipes`; creation keeps them
@@ -113,20 +119,17 @@ consumption screen `ListShop` (`lists/:id`) does **no** inline editing; it links
 with their ingredients listed below each. The effective shopping quantities are a plain **sum**:
 per (ingredient, unit), `effectiveItems` (`src/github/model.ts`) adds up the user items and all
 recipe items. Attaching a recipe just adds its ingredients on top — it does not reconcile
-against what's already on the list (an earlier `max(user, Σrecipes)` was removed). Both flows
-end in the same **review** pass (`ListReview`, `src/components/ListReview.tsx`) before
-committing — a "tick what you already have" confirmation over the summed list that seeds the
-list's `bought` set (creation starts empty; editing seeds from the current bought so shopping
-progress is preserved). Quantities are edited in the builder, not in review. So creation is
-`template → build → review → Create` and editing is `build → review → Save`.
+against what's already on the list (an earlier `max(user, Σrecipes)` was removed). Items ticked
+as bought are only ever set on the shopping screen (`ListShop`); a new list starts with nothing
+bought.
 
 **Shopping view groups by label.** `ListShop` (consumption only) categorizes the checklist as
 `label > ingredient` in collapsible sections, ordered by the user-defined label order; each
 item goes under its primary label (the one earliest in that order among the labels it carries)
 with an **Other** bucket (always last) for unlabeled items. Only labels that have items are
 shown, and ingredients stay alphabetical within a group. It reads items/recipes straight from
-the committed list and keeps only the ticked set (`bought`) as working state. The creation and
-edit screens keep a flat list.
+the committed list and keeps the ticked set (`bought`) as optimistic working state that
+auto-saves on each tick. The edit screen keeps a flat list.
 
 The Items list (`IngredientsList`) flags any ingredient with **0 or more than 1 label** with a
 warning icon, since those don't group cleanly in the shopping view (an unlabeled item lands in
@@ -139,12 +142,11 @@ catalog it offers **Create “…” as a new item…**, which
 routes to the full ingredient editor (`IngredientEdit`) via
 `/ingredients/new?returnTo=<builderPath>&name=<typed>`. The editor seeds the name, lets the user
 set labels and a unit, and on **Save** returns to `returnTo` with `?created=<newId>` (on **Cancel**,
-`?created=` — empty). The builder reads that marker on return to attach the new item (when an id is
-present) and strip the param. The builder's in-progress work survives the round trip:
-`ListAssemble` autosaves its draft to `localStorage`; `BundleEdit` snapshots `{name, items}` to a
-`draftBundleKey` and `ListEdit` snapshots `{name, items, recipes}` to a `draftListEditKey`
-(`src/storage/drafts.ts`) just before navigating, restoring it only when `created` is present, and
-clearing it on return, save, or delete.
+`?created=` — empty). The caller reads that marker on return to attach the new item (when an id is
+present) and strips the param. In-progress work survives the round trip differently per caller:
+`ListEdit` is auto-saved, so it just re-seeds from the committed list and attaches the new id;
+`BundleEdit` (explicit Save) snapshots `{name, items}` to a `draftBundleKey`
+(`src/storage/drafts.ts`) before navigating and restores it only when `created` is present.
 
 
 ## Commands

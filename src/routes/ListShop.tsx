@@ -13,27 +13,24 @@ import {
 } from '../github/model'
 import type { GitHubError } from '../github/types'
 import { useCollection } from '../hooks/useCollection'
+import { useAutosave } from '../hooks/useAutosave'
 import { CONFLICT_MSG, ErrorNote, Loading, PageHead, ReadOnlyBanner } from '../components/ui'
-import { clearDraft, draftShopKey, getDraft, setDraft } from '../storage/drafts'
+
+type Working = { bought: string[]; status: ShoppingList['status'] }
 
 export function ListShop() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { client, writeAccess } = useAuth()
+  const { writeAccess } = useAuth()
 
   const lists = useCollection('lists')
   const ingredients = useCollection('ingredients')
   const labels = useCollection('labels')
 
-  // In consumption mode the only working state is which lines are ticked — items and recipes
-  // are read straight from the committed list (edits happen on the dedicated edit screen).
-  const initialBought = useMemo<string[] | null>(() => {
-    if (!id) return null
-    const d = getDraft<{ bought?: unknown }>(draftShopKey(id))
-    return d && Array.isArray(d.bought) ? (d.bought as string[]) : null
-  }, [id])
-  const [bought, setBought] = useState<string[] | null>(initialBought)
-  const [busy, setBusy] = useState(false)
+  // The only working state is which lines are ticked — items/recipes come from the committed
+  // list. It is held locally for snappy ticking, but every change auto-saves immediately.
+  const [bought, setBought] = useState<string[] | null>(null)
+  const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const rawList = lists.data?.find((l) => l.id === id)
@@ -55,37 +52,16 @@ export function ListShop() {
     [rawList, ingredients.data],
   )
 
-  // Seed the ticked set from the committed list once it loads (unless a draft already has it).
+  // Seed the ticked set from the committed list once it loads.
   useEffect(() => {
     if (bought !== null || !list) return
     setBought(list.bought)
   }, [list, bought])
 
-  // Persist in-progress ticks so a refresh is safe — this is NOT a commit.
-  useEffect(() => {
-    if (bought && id) setDraft(draftShopKey(id), { bought })
-  }, [bought, id])
-
-  function toggle(key: string) {
-    setBought((b) =>
-      b ? (b.includes(key) ? b.filter((k) => k !== key) : [...b, key]) : b,
-    )
-  }
-
-  /** A write collided with a concurrent change: show the latest list and explain. */
-  function applyLatestConflict(e: ConflictError) {
-    const freshRaw = (e.latest.items as ShoppingList[]).find((l) => l.id === id)
-    if (freshRaw) {
-      setBought(migrateList(freshRaw, unitFor).bought)
-      setSaveError(CONFLICT_MSG)
-    } else {
-      setSaveError('This list was deleted in the repository.')
-    }
-  }
-
-  async function commit(status: ShoppingList['status'], verb: string) {
-    if (!client || !lists.data || !rawList || !list || !bought) return
-    setBusy(true)
+  /** Persist the full list with the given ticks/status. Returns whether it saved. */
+  async function persist(w: Working): Promise<boolean> {
+    if (!lists.data || !rawList || !list) return false
+    setSaving(true)
     setSaveError(null)
     try {
       const keys = new Set(
@@ -95,24 +71,49 @@ export function ListShop() {
         id: list.id,
         name: list.name,
         createdAt: list.createdAt,
-        status,
-        completedAt: status === 'completed' ? new Date().toISOString() : undefined,
+        status: w.status,
+        completedAt: w.status === 'completed' ? new Date().toISOString() : undefined,
         items: list.items,
         recipes: list.recipes,
-        bought: bought.filter((k) => keys.has(k)),
+        bought: w.bought.filter((k) => keys.has(k)),
       }
-      await lists.update(updated, rawList, `${verb}: ${list.name}`)
-      if (status === 'completed') {
-        if (id) clearDraft(draftShopKey(id))
-        navigate('/lists')
-      }
-      // Otherwise the shared cache already holds `updated` — nothing to reload.
+      await lists.update(updated, rawList, `Update list: ${list.name}`)
+      return true
     } catch (e) {
-      if (e instanceof ConflictError) applyLatestConflict(e)
-      else setSaveError((e as GitHubError).message ?? 'Save failed.')
+      if (e instanceof ConflictError) {
+        const freshRaw = (e.latest.items as ShoppingList[]).find((l) => l.id === id)
+        if (freshRaw) {
+          setBought(migrateList(freshRaw, unitFor).bought)
+          setSaveError(CONFLICT_MSG)
+        } else {
+          setSaveError('This list was deleted in the repository.')
+        }
+      } else {
+        setSaveError((e as GitHubError).message ?? 'Save failed.')
+      }
+      return false
     } finally {
-      setBusy(false)
+      setSaving(false)
     }
+  }
+
+  const autosave = useAutosave<Working>((w) => persist(w).then(() => undefined))
+
+  function toggle(key: string) {
+    if (!bought || !list) return
+    const next = bought.includes(key) ? bought.filter((k) => k !== key) : [...bought, key]
+    setBought(next)
+    autosave({ bought: next, status: list.status })
+  }
+
+  async function markCompleted() {
+    if (!bought) return
+    if (await persist({ bought, status: 'completed' })) navigate('/lists')
+  }
+
+  async function reopen() {
+    if (!bought) return
+    await persist({ bought, status: 'active' })
   }
 
   if (lists.loading || ingredients.loading || labels.loading) return <Loading />
@@ -171,7 +172,7 @@ export function ListShop() {
 
       <div className="shop__status">
         <span className="rows__meta">
-          {done}/{effective.length} bought
+          {done}/{effective.length} bought{saving ? ' · saving…' : ''}
         </span>
         <span
           className={`badge ${list.status === 'completed' ? 'badge--green' : 'badge--gray'}`}
@@ -204,7 +205,12 @@ export function ListShop() {
                     return (
                       <li key={key}>
                         <label className={`check ${isBought ? 'is-bought' : ''}`}>
-                          <input type="checkbox" checked={isBought} onChange={() => toggle(key)} />
+                          <input
+                            type="checkbox"
+                            checked={isBought}
+                            onChange={() => toggle(key)}
+                            disabled={!writeAccess}
+                          />
                           <span className="check__name">{ing?.name ?? 'Unknown item'}</span>
                           <span className="check__amount">{formatAmount(it.quantity, it.unit)}</span>
                         </label>
@@ -221,29 +227,23 @@ export function ListShop() {
       {saveError && <p className="flash flash--error">{saveError}</p>}
 
       <div className="actions">
-        <button
-          className="btn btn--primary"
-          onClick={() => commit('completed', 'Complete shopping')}
-          disabled={!writeAccess || busy}
-          title={writeAccess ? undefined : 'Read-only token'}
-        >
-          {busy ? 'Saving…' : 'Mark completed'}
-        </button>
-        <button
-          className="btn"
-          onClick={() => commit(list.status, 'Save list')}
-          disabled={!writeAccess || busy}
-          title={writeAccess ? undefined : 'Read-only token'}
-        >
-          Save
-        </button>
-        {list.status === 'completed' && (
+        {list.status === 'completed' ? (
           <button
             className="btn"
-            onClick={() => commit('active', 'Reopen list')}
-            disabled={!writeAccess || busy}
+            onClick={reopen}
+            disabled={!writeAccess || saving}
+            title={writeAccess ? undefined : 'Read-only token'}
           >
             Reopen
+          </button>
+        ) : (
+          <button
+            className="btn btn--primary"
+            onClick={markCompleted}
+            disabled={!writeAccess || saving}
+            title={writeAccess ? undefined : 'Read-only token'}
+          >
+            {saving ? 'Saving…' : 'Mark completed'}
           </button>
         )}
       </div>

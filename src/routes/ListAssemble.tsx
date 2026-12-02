@@ -2,81 +2,32 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
 import {
-  boughtKey,
   DEFAULT_UNIT,
   effectiveItems,
   migrateList,
   newId,
   normalizeItem,
-  type AttachedRecipe,
-  type Bundle,
   type Item,
   type ShoppingList,
 } from '../github/model'
 import type { GitHubError } from '../github/types'
 import { useCollection } from '../hooks/useCollection'
-import { ListBuilder } from '../components/ListBuilder'
-import { ListReview } from '../components/ListReview'
 import { ErrorNote, Loading, PageHead, ReadOnlyBanner } from '../components/ui'
-import { clearDraft, DRAFT_NEW_LIST, getDraft, setDraft } from '../storage/drafts'
 
-interface Draft {
-  name: string
-  items: Item[]
-  recipes: AttachedRecipe[]
-}
-
-interface ReviewState {
-  items: Item[]
-  bought: string[]
-}
-
-/** What we persist to localStorage: the draft plus, once reached, the review state. */
-interface PersistedDraft extends Draft {
-  review?: ReviewState | null
-}
-
+/**
+ * Create a new list: pick a name and a starting point (blank, a template, or a clone of a past
+ * list), then "Create" brings the list into existence and drops you into the live, auto-saving
+ * editor. All further editing happens there — there is no local draft here.
+ */
 export function ListAssemble() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const fromId = params.get('from')
-  const { client, writeAccess } = useAuth()
+  const { writeAccess } = useAuth()
 
   const lists = useCollection('lists')
   const templates = useCollection('templates')
-  const recipes = useCollection('recipes')
   const ingredients = useCollection('ingredients')
-
-  const initial = useMemo<PersistedDraft | null>(() => {
-    const d = getDraft<Partial<PersistedDraft>>(DRAFT_NEW_LIST)
-    if (!d) return null
-    const review =
-      d.review && Array.isArray(d.review.items) && Array.isArray(d.review.bought)
-        ? { items: d.review.items, bought: d.review.bought }
-        : null
-    return { name: d.name ?? '', items: d.items ?? [], recipes: d.recipes ?? [], review }
-  }, [])
-  const [draft, setDraftState] = useState<Draft>(
-    initial
-      ? { name: initial.name, items: initial.items, recipes: initial.recipes }
-      : { name: '', items: [], recipes: [] },
-  )
-  const [busy, setBusy] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
-  const cloneApplied = useRef(initial != null)
-
-  // The flattened, ingredient-only list the user confirms before the list is created.
-  const [review, setReview] = useState<ReviewState | null>(initial?.review ?? null)
-
-  // Step 1 is picking a template (one or none). Skip it when resuming a draft that
-  // already has content, or when cloning from a past list; jump straight to the review
-  // step when a persisted review is being restored.
-  const resuming =
-    initial != null &&
-    (initial.name.trim() !== '' || initial.items.length > 0 || initial.recipes.length > 0)
-  const [step, setStep] = useState<'template' | 'build' | 'review'>(
-    initial?.review ? 'review' : fromId || resuming ? 'build' : 'template',
-  )
 
   const byId = useMemo(
     () => new Map((ingredients.data ?? []).map((i) => [i.id, i] as const)),
@@ -84,179 +35,78 @@ export function ListAssemble() {
   )
   const unitFor = (id: string) => byId.get(id)?.defaultUnit ?? DEFAULT_UNIT
 
-  /** Generic fallback name for a list started from scratch. */
   const defaultListName = () => `List - ${new Date().toLocaleDateString()}`
 
-  // Persist working state so a refresh never loses it.
-  useEffect(() => {
-    setDraft(DRAFT_NEW_LIST, { ...draft, review })
-  }, [draft, review])
+  const [name, setName] = useState(defaultListName())
+  const [nameTouched, setNameTouched] = useState(false)
+  const [choice, setChoice] = useState<'blank' | string>('blank') // 'blank' or a template id
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  // Nothing to choose from: advance straight to the builder with a default name.
-  useEffect(() => {
-    if (step !== 'template' || templates.loading || templates.error) return
-    if ((templates.data?.length ?? 0) === 0) {
-      setDraftState((d) => ({ ...d, name: d.name.trim() || defaultListName() }))
-      setStep('build')
-    }
-  }, [step, templates.loading, templates.error, templates.data])
-
-  // Clone from a past list: flatten its still-unbought effective items into user items.
-  useEffect(() => {
-    if (cloneApplied.current || !fromId || !lists.data || !ingredients.data) return
+  // Clone source (when ?from=<id>): its still-unbought effective items.
+  const clone = useMemo(() => {
+    if (!fromId || !lists.data || !ingredients.data) return null
     const raw = lists.data.find((l) => l.id === fromId)
-    if (raw) {
-      const src = migrateList(raw, unitFor)
-      const bought = new Set(src.bought)
-      const items = effectiveItems(src.items, src.recipes).filter(
-        (e) => !bought.has(`${e.ingredientId}|${e.unit}`),
-      )
-      setDraftState({ name: `${src.name} (copy)`, items, recipes: [] })
-    }
-    cloneApplied.current = true
+    if (!raw) return null
+    const src = migrateList(raw, unitFor)
+    const bought = new Set(src.bought)
+    const items = effectiveItems(src.items, src.recipes).filter(
+      (e) => !bought.has(`${e.ingredientId}|${e.unit}`),
+    )
+    return { name: `${src.name} (copy)`, items }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromId, lists.data, ingredients.data])
 
-  // One-time migration of a restored draft that may use the old item shape.
-  const normalized = useRef(false)
+  // Prefill the name from the clone source once it resolves (unless the user typed one).
+  const clonePrefilled = useRef(false)
   useEffect(() => {
-    if (normalized.current || !ingredients.data) return
-    normalized.current = true
-    setDraftState((d) => ({
-      ...d,
-      items: d.items.map((r) => normalizeItem(r, unitFor(r.ingredientId))),
-      recipes: d.recipes.map((g) => ({
-        ...g,
-        items: g.items.map((r) => normalizeItem(r, unitFor(r.ingredientId))),
-      })),
-    }))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ingredients.data])
-
-  /** Step 1 choice: seed the draft from a template (or start blank) and move to the builder. */
-  function pickTemplate(bundle: Bundle | undefined) {
-    if (bundle) {
-      const items = bundle.items.map((r) => normalizeItem(r, unitFor(r.ingredientId)))
-      setDraftState({
-        name: `${bundle.name} - ${new Date().toLocaleDateString()}`,
-        items,
-        recipes: [],
-      })
-    } else {
-      setDraftState((d) => ({ ...d, name: d.name.trim() || defaultListName() }))
+    if (clone && !clonePrefilled.current && !nameTouched) {
+      clonePrefilled.current = true
+      setName(clone.name)
     }
-    setStep('build')
-  }
+  }, [clone, nameTouched])
 
-  function attachRecipe(bundle: Bundle | undefined) {
-    if (!bundle) return
-    setDraftState((d) => {
-      if (d.recipes.some((g) => g.recipeId === bundle.id)) return d
-      const group: AttachedRecipe = {
-        recipeId: bundle.id,
-        name: bundle.name,
-        items: bundle.items.map((r) => normalizeItem(r, unitFor(r.ingredientId))),
-      }
-      return { ...d, recipes: [...d.recipes, group] }
-    })
-  }
+  const templateList = templates.data ?? []
 
-  function detachRecipe(recipeId: string) {
-    setDraftState((d) => ({ ...d, recipes: d.recipes.filter((g) => g.recipeId !== recipeId) }))
-  }
-
-  /** Open the item editor to create `itemName`; the autosaved draft is restored on return. */
-  function createItem(itemName: string) {
-    navigate(`/ingredients/new?returnTo=${encodeURIComponent('/lists/new')}&name=${encodeURIComponent(itemName)}`)
-  }
-
-  // Returning from the item editor: attach the freshly created ingredient (if any) to the
-  // user's items, then strip the marker so a refresh starts clean.
-  const createdHandled = useRef(false)
-  useEffect(() => {
-    if (!params.has('created') || createdHandled.current || !ingredients.data) return
-    createdHandled.current = true
-    const createdId = params.get('created')
-    if (createdId) {
-      const ing = ingredients.data.find((i) => i.id === createdId)
-      if (ing) {
-        setDraftState((d) =>
-          d.items.some((it) => it.ingredientId === ing.id)
-            ? d
-            : { ...d, items: [...d.items, { ingredientId: ing.id, quantity: 1, unit: ing.defaultUnit }] },
-        )
-      }
+  function pickChoice(value: string) {
+    setChoice(value)
+    if (!nameTouched) {
+      const t = templateList.find((x) => x.id === value)
+      setName(t ? `${t.name} - ${new Date().toLocaleDateString()}` : defaultListName())
     }
-    navigate('/lists/new', { replace: true })
-  }, [params, ingredients.data, navigate])
-
-  /** Leave the builder: flatten to the final ingredient-only list and show it for review. */
-  function goReview() {
-    const items = effectiveItems(draft.items, draft.recipes).sort((a, b) =>
-      (byId.get(a.ingredientId)?.name ?? '').localeCompare(byId.get(b.ingredientId)?.name ?? ''),
-    )
-    setReview({ items, bought: [] })
-    setSaveError(null)
-    setStep('review')
   }
 
-  /** Return to the builder, dropping the (recomputed-on-next-review) confirmation state. */
-  function backToBuild() {
-    setReview(null)
-    setStep('build')
-  }
-
-  function toggleReviewBought(key: string) {
-    setReview((r) =>
-      r
-        ? {
-            ...r,
-            bought: r.bought.includes(key)
-              ? r.bought.filter((k) => k !== key)
-              : [...r.bought, key],
-          }
-        : r,
-    )
-  }
-
-  async function create() {
-    if (!client || !lists.data || !review) return
+  async function createList() {
+    if (!lists.data) return
     setBusy(true)
-    setSaveError(null)
+    setError(null)
     try {
-      // Preserve the attached recipes on the list (they're shown and editable later); the
-      // effective shopping quantities are user items + recipe items summed. `bought` carries
-      // only the "already have" ticks for lines that still exist.
-      const keys = new Set(review.items.map((it) => boughtKey(it.ingredientId, it.unit)))
+      let items: Item[] = []
+      if (fromId && clone) {
+        items = clone.items
+      } else if (choice !== 'blank') {
+        const t = templateList.find((x) => x.id === choice)
+        items = (t?.items ?? []).map((r) => normalizeItem(r, unitFor(r.ingredientId)))
+      }
       const list: ShoppingList = {
         id: newId(),
-        name: draft.name.trim() || 'Shopping list',
+        name: name.trim() || defaultListName(),
         status: 'active',
         createdAt: new Date().toISOString(),
-        items: draft.items,
-        recipes: draft.recipes,
-        bought: review.bought.filter((k) => keys.has(k)),
+        items,
+        recipes: [],
+        bought: [],
       }
       await lists.create(list, `Create list: ${list.name}`)
-      clearDraft(DRAFT_NEW_LIST)
-      navigate(`/lists/${list.id}`)
+      navigate(`/lists/${list.id}/edit`)
     } catch (e) {
-      setSaveError((e as GitHubError).message ?? 'Could not create the list.')
+      setError((e as GitHubError).message ?? 'Could not create the list.')
       setBusy(false)
     }
   }
 
-  function discard() {
-    clearDraft(DRAFT_NEW_LIST)
-    const hasTemplates = (templates.data?.length ?? 0) > 0
-    setDraftState({ name: hasTemplates ? '' : defaultListName(), items: [], recipes: [] })
-    setReview(null)
-    setStep(hasTemplates ? 'template' : 'build')
-  }
-
-  const anyLoading =
-    lists.loading || templates.loading || recipes.loading || ingredients.loading
-  const anyError = lists.error || templates.error || recipes.error || ingredients.error
+  const anyLoading = lists.loading || templates.loading || ingredients.loading
+  const anyError = lists.error || templates.error || ingredients.error
   if (anyLoading) return <Loading />
   if (anyError) {
     return (
@@ -265,137 +115,72 @@ export function ListAssemble() {
         onRetry={() => {
           lists.reload()
           templates.reload()
-          recipes.reload()
           ingredients.reload()
         }}
       />
     )
   }
 
-  const templateList = templates.data ?? []
-
-  // Step 1 — choose a template (or start blank).
-  if (step === 'template') {
-    return (
-      <div className="stack">
-        <PageHead title="New list" />
-        <ReadOnlyBanner />
-
-        <div className="box">
-          <div className="box__body">
-            <span className="field__label">Choose a starting point</span>
-            <ul className="rows rows--cards">
-              <li>
-                <button type="button" className="listcard" onClick={() => pickTemplate(undefined)}>
-                  <div className="listcard__top">
-                    <span className="rows__main">Blank list</span>
-                    <span className="rows__meta">Start from scratch</span>
-                  </div>
-                </button>
-              </li>
-              {templateList.map((t) => (
-                <li key={t.id}>
-                  <button type="button" className="listcard" onClick={() => pickTemplate(t)}>
-                    <div className="listcard__top">
-                      <span className="rows__main">{t.name}</span>
-                      <span className="rows__meta">{t.items.length} items</span>
-                    </div>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  // Step 3 — review the final shopping list before creating it.
-  if (step === 'review' && review) {
-    const canCreate = review.items.length > 0
-    return (
-      <div className="stack">
-        <PageHead title="Review list" />
-        <ReadOnlyBanner />
-
-        <button type="button" className="btn btn--sm" onClick={backToBuild}>
-          ← Back to editing
-        </button>
-
-        <p className="muted">
-          {draft.name.trim() || 'Shopping list'} — tick anything you already have. Quantities
-          add up across your items and any recipes; adjust them back in editing.
-        </p>
-
-        <ListReview
-          items={review.items}
-          catalog={ingredients.data ?? []}
-          bought={review.bought}
-          onToggle={toggleReviewBought}
-        />
-
-        {saveError && <p className="flash flash--error">{saveError}</p>}
-
-        <div className="actions">
-          <button
-            className="btn btn--primary"
-            onClick={create}
-            disabled={!writeAccess || busy || !canCreate}
-            title={writeAccess ? undefined : 'Read-only token'}
-          >
-            {busy ? 'Creating…' : 'Create list'}
-          </button>
-          <button className="btn" onClick={backToBuild} disabled={busy}>
-            Back
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  // Step 2 — assemble the list.
-  const recipeList = (recipes.data ?? []).filter(
-    (r) => !draft.recipes.some((g) => g.recipeId === r.id),
-  )
-  const effective = effectiveItems(draft.items, draft.recipes)
-
   return (
     <div className="stack">
       <PageHead title="New list" />
       <ReadOnlyBanner />
 
-      {templateList.length > 0 && (
-        <button type="button" className="btn btn--sm" onClick={() => setStep('template')}>
-          ← Choose a different starting point
-        </button>
-      )}
+      <div className="box">
+        <div className="box__body">
+          <label className="field">
+            <span className="field__label">List name</span>
+            <input
+              className="input"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value)
+                setNameTouched(true)
+              }}
+              placeholder="e.g. Saturday shop"
+            />
+          </label>
 
-      <ListBuilder
-        name={draft.name}
-        onNameChange={(name) => setDraftState((d) => ({ ...d, name }))}
-        catalog={ingredients.data ?? []}
-        items={draft.items}
-        onItemsChange={(items) => setDraftState((d) => ({ ...d, items }))}
-        onCreateNew={createItem}
-        recipes={draft.recipes}
-        availableRecipes={recipeList}
-        onAttachRecipe={attachRecipe}
-        onDetachRecipe={detachRecipe}
-      />
+          {fromId ? (
+            <p className="muted">
+              Copying the unbought items from{' '}
+              <strong>{clone ? clone.name.replace(/ \(copy\)$/, '') : 'another list'}</strong>.
+            </p>
+          ) : (
+            templateList.length > 0 && (
+              <label className="field">
+                <span className="field__label">Start from</span>
+                <select
+                  className="input"
+                  value={choice}
+                  onChange={(e) => pickChoice(e.target.value)}
+                >
+                  <option value="blank">Blank list</option>
+                  {templateList.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.items.length} items)
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )
+          )}
 
-      {saveError && <p className="flash flash--error">{saveError}</p>}
+          {error && <p className="flash flash--error">{error}</p>}
+        </div>
+      </div>
 
       <div className="actions">
         <button
           className="btn btn--primary"
-          onClick={goReview}
-          disabled={!writeAccess || effective.length === 0}
+          onClick={createList}
+          disabled={!writeAccess || busy}
           title={writeAccess ? undefined : 'Read-only token'}
         >
-          Review list
+          {busy ? 'Creating…' : 'Create list'}
         </button>
-        <button className="btn" onClick={discard}>
-          Discard
+        <button className="btn" onClick={() => navigate('/lists')} disabled={busy}>
+          Cancel
         </button>
       </div>
     </div>
