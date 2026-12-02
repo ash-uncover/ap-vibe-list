@@ -12,13 +12,13 @@ import {
   type EntityKind,
 } from './types'
 
-/** One JSON file per collection. GitHub-specific; a REST backend would map kinds to endpoints. */
+/** One JSON file per collection, at the data repo root. A REST backend would map to endpoints. */
 const DATA_PATHS: Record<EntityKind, string> = {
-  ingredients: 'data/ingredients.json',
-  labels: 'data/labels.json',
-  recipes: 'data/recipes.json',
-  templates: 'data/templates.json',
-  lists: 'data/lists.json',
+  ingredients: 'ingredients.json',
+  labels: 'labels.json',
+  recipes: 'recipes.json',
+  templates: 'templates.json',
+  lists: 'lists.json',
 }
 
 interface Entry {
@@ -31,6 +31,9 @@ type Apply = (current: unknown[]) => unknown[] | null
 
 const INITIAL: CollectionState<unknown> = { items: null, loading: false, error: null }
 
+/** How often `watchRemoteChanges` polls the repo head for changes made elsewhere. */
+const POLL_INTERVAL_MS = 5000
+
 /**
  * `DataService` backed by the GitHub Contents API. It is the single source of truth for the
  * app's collections: it owns the in-memory cache (what `RepoData` used to hold), revalidates
@@ -42,7 +45,10 @@ export class GithubDataService implements DataService {
   readonly #cache = new Map<EntityKind, Entry>()
   readonly #listeners = new Map<EntityKind, Set<() => void>>()
   readonly #inFlight = new Map<EntityKind, Promise<void>>()
+  readonly #changeListeners = new Set<() => void>()
   #head: string | null = null
+  #pollTimer: ReturnType<typeof setInterval> | null = null
+  #checking = false
 
   constructor(client: GitHubClient) {
     this.#client = client
@@ -126,14 +132,70 @@ export class GithubDataService implements DataService {
     return this.#run(kind)
   }
 
+  /**
+   * Fetch the repo head; if it moved, refresh the loaded collections to match. Returns whether
+   * a *remote* change was applied — i.e. the head moved after it was first known (the initial
+   * acquisition and our own writes are not remote changes). Guards against overlapping runs.
+   */
+  async #checkHead(): Promise<boolean> {
+    if (this.#checking) return false
+    this.#checking = true
+    try {
+      const head = await getHeadSha(this.#client)
+      if (head === null || head === this.#head) return false
+      const wasInitialized = this.#head !== null
+      this.#head = head
+      const loaded = [...this.#cache.entries()]
+        .filter(([, e]) => e.state.items !== null)
+        .map(([k]) => k)
+      await Promise.all(loaded.map((k) => this.reload(k)))
+      return wasInitialized
+    } finally {
+      this.#checking = false
+    }
+  }
+
   async revalidate(): Promise<void> {
-    const head = await getHeadSha(this.#client)
-    if (head === this.#head) return
-    this.#head = head
-    const loaded = [...this.#cache.entries()]
-      .filter(([, e]) => e.state.items !== null)
-      .map(([k]) => k)
-    await Promise.all(loaded.map((k) => this.reload(k)))
+    if (await this.#checkHead()) this.#notifyChange()
+  }
+
+  watchRemoteChanges(listener: () => void): () => void {
+    this.#changeListeners.add(listener)
+    if (this.#changeListeners.size === 1 && this.#pollTimer === null) {
+      this.#pollTimer = setInterval(() => {
+        void this.#checkHead().then((changed) => {
+          if (changed) this.#notifyChange()
+        })
+      }, POLL_INTERVAL_MS)
+    }
+    return () => {
+      this.#changeListeners.delete(listener)
+      if (this.#changeListeners.size === 0 && this.#pollTimer !== null) {
+        clearInterval(this.#pollTimer)
+        this.#pollTimer = null
+      }
+    }
+  }
+
+  #notifyChange(): void {
+    for (const l of this.#changeListeners) l()
+  }
+
+  async initialize(canWrite: boolean): Promise<void> {
+    if (!canWrite) return
+    // Create any collection whose file doesn't exist yet as an empty list, so a brand-new data
+    // repo is set up on connect. Sequential to avoid racing the shared head/cache stamping.
+    for (const kind of ENTITY_KINDS) {
+      await this.load(kind)
+      const e = this.#entry(kind)
+      const missing = e.sha === null && Array.isArray(e.state.items) && e.state.items.length === 0
+      if (!missing) continue
+      try {
+        await this.#commit(kind, (current) => current, `Initialize ${kind}`)
+      } catch {
+        // Read-only race, or a repo with no initial commit — leave it; reads still return empty.
+      }
+    }
   }
 
   /** Record a successful write: update `kind`, advance the head, re-stamp siblings as fresh. */
@@ -181,6 +243,24 @@ export class GithubDataService implements DataService {
     message: string,
   ): Promise<void> {
     return this.#commit(kind, upsertOp(next, base) as Apply, message)
+  }
+
+  updateWith<K extends EntityKind>(
+    kind: K,
+    id: string,
+    change: (current: Collections[K]) => Collections[K],
+    message: string,
+  ): Promise<void> {
+    // The transform is re-run inside #commit's rebase loop against freshly pulled data, so
+    // concurrent edits to other fields of the same entity merge instead of conflicting.
+    const apply: Apply = (items) => {
+      const idx = items.findIndex((x) => (x as { id: string }).id === id)
+      if (idx < 0) return null // entity gone → genuine conflict
+      const next = items.slice()
+      next[idx] = change(items[idx] as Collections[K])
+      return next
+    }
+    return this.#commit(kind, apply, message)
   }
 
   remove<K extends EntityKind>(

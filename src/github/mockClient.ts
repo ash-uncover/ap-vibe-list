@@ -11,6 +11,7 @@ import type { ContentFile, GitHubError, Repo } from './types'
  */
 const PREFIX = STORAGE_KEY.replace(/:pat$/, '')
 const fileKey = (path: string) => `${PREFIX}:mock:${path}`
+const headKey = `${PREFIX}:mock:__head__`
 
 interface StoredFile {
   sha: string
@@ -33,11 +34,19 @@ function b64(text: string): string {
 
 export class MockGitHubClient extends GitHubClient {
   constructor() {
-    super('demo')
+    // apiBase is irrelevant — this client overrides `request` and never hits the network.
+    super('demo', 'mock://local')
   }
 
   async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (path === '') return DEMO_REPO as T
+
+    // Repo "head": a token that changes on every write, so the change poller works locally
+    // (and across tabs sharing this origin's localStorage).
+    if (path.startsWith('/commits')) {
+      const head = localStorage.getItem(headKey) ?? 'seed-head'
+      return [{ sha: head }] as T
+    }
 
     const m = path.match(/^\/contents\/([^?]+)/)
     if (m) {
@@ -62,10 +71,19 @@ export class MockGitHubClient extends GitHubClient {
       }
 
       if (method === 'PUT') {
-        const body = JSON.parse(String(init.body)) as { content: string }
+        const body = JSON.parse(String(init.body)) as { content: string; sha?: string }
+        // Enforce optimistic concurrency like GitHub: a stale base sha is a 409, which drives
+        // the data layer's rebase/merge. (A missing `sha` means "create".)
+        const existingRaw = localStorage.getItem(fileKey(filePath))
+        if (existingRaw && body.sha) {
+          const current = JSON.parse(existingRaw) as StoredFile
+          if (current.sha !== body.sha) throw conflict()
+        }
         const sha = crypto.randomUUID().replace(/-/g, '')
+        const commit = crypto.randomUUID().replace(/-/g, '')
         localStorage.setItem(fileKey(filePath), JSON.stringify({ sha, content: body.content }))
-        return { content: { sha } } as T
+        localStorage.setItem(headKey, commit) // advance the head so this write is "ours"
+        return { content: { sha }, commit: { sha: commit } } as T
       }
     }
 
@@ -76,6 +94,10 @@ export class MockGitHubClient extends GitHubClient {
 
 function notFound(): GitHubError {
   return { status: 404, message: 'Not Found (demo)' }
+}
+
+function conflict(): GitHubError {
+  return { status: 409, message: 'Conflict (demo): stale sha' }
 }
 
 // Re-exported so AuthContext can seed an empty file if ever needed.

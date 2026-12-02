@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { enterDemoWithData } from './helpers'
+import { enterDemoWithData, readCollection } from './helpers'
 
 /** A list referencing four ingredients across two labels plus one unlabeled item. */
 function seed() {
@@ -75,7 +75,9 @@ test.describe('shopping view — grouped by label', () => {
     await expect(dairy.locator('.check__name')).toBeVisible()
   })
 
-  test('ticking an item in its group updates the group progress', async ({ page }) => {
+  test('ticking an item updates the group progress and auto-saves immediately', async ({
+    page,
+  }) => {
     await enterDemoWithData(page, seed())
     await page.goto('lists/list1')
 
@@ -83,5 +85,14 @@ test.describe('shopping view — grouped by label', () => {
     await expect(veg.locator('summary')).toContainText('0/2')
     await veg.getByText('Carrot').click()
     await expect(veg.locator('summary')).toContainText('1/2')
+
+    // No Save button — the tick persists on its own.
+    await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0)
+    await expect
+      .poll(async () => {
+        const lists = await readCollection<{ id: string; bought: string[] }>(page, 'lists')
+        return lists.find((l) => l.id === 'list1')?.bought ?? []
+      })
+      .toEqual(['carrot|piece'])
   })
 })

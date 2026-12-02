@@ -13,27 +13,24 @@ import {
 } from '../github/model'
 import type { GitHubError } from '../github/types'
 import { useCollection } from '../hooks/useCollection'
-import { CONFLICT_MSG, ErrorNote, Loading, PageHead, ReadOnlyBanner } from '../components/ui'
-import { clearDraft, draftShopKey, getDraft, setDraft } from '../storage/drafts'
+import { useAutosave } from '../hooks/useAutosave'
+import { ErrorNote, Loading, PageHead, ReadOnlyBanner } from '../components/ui'
 
 export function ListShop() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { client, writeAccess } = useAuth()
+  const { writeAccess } = useAuth()
 
   const lists = useCollection('lists')
   const ingredients = useCollection('ingredients')
   const labels = useCollection('labels')
 
-  // In consumption mode the only working state is which lines are ticked — items and recipes
-  // are read straight from the committed list (edits happen on the dedicated edit screen).
-  const initialBought = useMemo<string[] | null>(() => {
-    if (!id) return null
-    const d = getDraft<{ bought?: unknown }>(draftShopKey(id))
-    return d && Array.isArray(d.bought) ? (d.bought as string[]) : null
-  }, [id])
-  const [bought, setBought] = useState<string[] | null>(initialBought)
-  const [busy, setBusy] = useState(false)
+  // Shopping shows a live, merged view of the ticked set: the committed `bought` (kept fresh by
+  // the DataService cache + the 5s remote-change poll) overlaid with `pending` — the keys THIS
+  // user has toggled but that the server hasn't confirmed yet. Writes merge each toggle onto the
+  // freshest list (via updateWith), so parallel shoppers never clobber each other's ticks.
+  const [pending, setPending] = useState<Map<string, boolean>>(() => new Map())
+  const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const rawList = lists.data?.find((l) => l.id === id)
@@ -48,83 +45,124 @@ export function ListShop() {
   )
   const unitFor = (ingredientId: string) => byId.get(ingredientId)?.defaultUnit ?? DEFAULT_UNIT
 
-  // The committed list, migrated to the current shape.
   const list = useMemo(
     () => (rawList && ingredients.data ? migrateList(rawList, unitFor) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rawList, ingredients.data],
   )
 
-  // Seed the ticked set from the committed list once it loads (unless a draft already has it).
-  useEffect(() => {
-    if (bought !== null || !list) return
-    setBought(list.bought)
-  }, [list, bought])
+  const committedBought = useMemo(() => new Set(list?.bought ?? []), [list])
 
-  // Persist in-progress ticks so a refresh is safe — this is NOT a commit.
-  useEffect(() => {
-    if (bought && id) setDraft(draftShopKey(id), { bought })
-  }, [bought, id])
+  // The set the user sees: committed overlaid with their unconfirmed toggles.
+  const displayed = useMemo(() => {
+    const s = new Set(committedBought)
+    for (const [k, want] of pending) {
+      if (want) s.add(k)
+      else s.delete(k)
+    }
+    return s
+  }, [committedBought, pending])
 
-  function toggle(key: string) {
-    setBought((b) =>
-      b ? (b.includes(key) ? b.filter((k) => k !== key) : [...b, key]) : b,
+  // As the committed state catches up (our own save, or someone else's via the poll), drop any
+  // pending override the server now agrees with — so it converges and stops being re-applied.
+  useEffect(() => {
+    setPending((prev) => {
+      if (prev.size === 0) return prev
+      let changed = false
+      const next = new Map(prev)
+      for (const [k, want] of prev) {
+        if (committedBought.has(k) === want) {
+          next.delete(k)
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [committedBought])
+
+  /** Merge the user's pending toggles onto a freshly-pulled list's bought set (effective keys
+   *  only). Runs inside updateWith's rebase, so it composes with others' concurrent ticks. */
+  function mergeBought(fresh: ShoppingList, snap: Map<string, boolean>): string[] {
+    const eff = new Set(
+      effectiveItems(fresh.items, fresh.recipes).map((it) => boughtKey(it.ingredientId, it.unit)),
     )
+    const b = new Set(fresh.bought.filter((k) => eff.has(k)))
+    for (const [k, want] of snap) {
+      if (!eff.has(k)) continue
+      if (want) b.add(k)
+      else b.delete(k)
+    }
+    return [...b]
   }
 
-  /** A write collided with a concurrent change: show the latest list and explain. */
-  function applyLatestConflict(e: ConflictError) {
-    const freshRaw = (e.latest.items as ShoppingList[]).find((l) => l.id === id)
-    if (freshRaw) {
-      setBought(migrateList(freshRaw, unitFor).bought)
-      setSaveError(CONFLICT_MSG)
-    } else {
-      setSaveError('This list was deleted in the repository.')
+  async function persist(snap: Map<string, boolean>): Promise<void> {
+    if (!list) return
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await lists.updateWith(
+        list.id,
+        (fresh) => ({ ...fresh, bought: mergeBought(fresh, snap) }),
+        `Update list: ${list.name}`,
+      )
+    } catch (e) {
+      setSaveError(
+        e instanceof ConflictError
+          ? 'This list was deleted in the repository.'
+          : ((e as GitHubError).message ?? 'Save failed.'),
+      )
+    } finally {
+      setSaving(false)
     }
   }
 
-  async function commit(status: ShoppingList['status'], verb: string) {
-    if (!client || !lists.data || !rawList || !list || !bought) return
-    setBusy(true)
+  const autosave = useAutosave<Map<string, boolean>>(persist)
+
+  function toggle(key: string) {
+    const want = !displayed.has(key)
+    const next = new Map(pending)
+    if (committedBought.has(key) === want) next.delete(key)
+    else next.set(key, want)
+    setPending(next)
+    autosave(next)
+  }
+
+  async function setStatus(status: ShoppingList['status'], navigateAfter: boolean) {
+    if (!list) return
+    setSaving(true)
     setSaveError(null)
     try {
-      const keys = new Set(
-        effectiveItems(list.items, list.recipes).map((it) => boughtKey(it.ingredientId, it.unit)),
+      await lists.updateWith(
+        list.id,
+        (fresh) => ({
+          ...fresh,
+          status,
+          completedAt: status === 'completed' ? new Date().toISOString() : undefined,
+          bought: mergeBought(fresh, pending),
+        }),
+        `Update list: ${list.name}`,
       )
-      const updated: ShoppingList = {
-        id: list.id,
-        name: list.name,
-        createdAt: list.createdAt,
-        status,
-        completedAt: status === 'completed' ? new Date().toISOString() : undefined,
-        items: list.items,
-        recipes: list.recipes,
-        bought: bought.filter((k) => keys.has(k)),
-      }
-      await lists.update(updated, rawList, `${verb}: ${list.name}`)
-      if (status === 'completed') {
-        if (id) clearDraft(draftShopKey(id))
-        navigate('/lists')
-      }
-      // Otherwise the shared cache already holds `updated` — nothing to reload.
+      if (navigateAfter) navigate('/lists')
     } catch (e) {
-      if (e instanceof ConflictError) applyLatestConflict(e)
-      else setSaveError((e as GitHubError).message ?? 'Save failed.')
+      setSaveError(
+        e instanceof ConflictError
+          ? 'This list was deleted in the repository.'
+          : ((e as GitHubError).message ?? 'Save failed.'),
+      )
     } finally {
-      setBusy(false)
+      setSaving(false)
     }
   }
 
   if (lists.loading || ingredients.loading || labels.loading) return <Loading />
   if (lists.error) return <ErrorNote error={lists.error} onRetry={lists.reload} />
   if (lists.data && !rawList) return <ErrorNote error="This list no longer exists." />
-  if (!list || bought === null) return <Loading />
+  if (!list) return <Loading />
 
-  const boughtSet = new Set(bought)
   const effective = effectiveItems(list.items, list.recipes).sort((a, b) =>
     (byId.get(a.ingredientId)?.name ?? '').localeCompare(byId.get(b.ingredientId)?.name ?? ''),
   )
-  const done = effective.filter((e) => boughtSet.has(boughtKey(e.ingredientId, e.unit))).length
+  const done = effective.filter((e) => displayed.has(boughtKey(e.ingredientId, e.unit))).length
 
   // Shopping view: group items by label, honoring the user-defined label order (the order of
   // entries in labels.json). Each item goes under its primary label — the one earliest in that
@@ -171,7 +209,7 @@ export function ListShop() {
 
       <div className="shop__status">
         <span className="rows__meta">
-          {done}/{effective.length} bought
+          {done}/{effective.length} bought{saving ? ' · saving…' : ''}
         </span>
         <span
           className={`badge ${list.status === 'completed' ? 'badge--green' : 'badge--gray'}`}
@@ -186,7 +224,7 @@ export function ListShop() {
         <div className="shop-groups">
           {groups.map((g) => {
             const groupDone = g.items.filter((it) =>
-              boughtSet.has(boughtKey(it.ingredientId, it.unit)),
+              displayed.has(boughtKey(it.ingredientId, it.unit)),
             ).length
             return (
               <details key={g.key} className="shop-group" open>
@@ -200,11 +238,16 @@ export function ListShop() {
                   {g.items.map((it) => {
                     const key = boughtKey(it.ingredientId, it.unit)
                     const ing = byId.get(it.ingredientId)
-                    const isBought = boughtSet.has(key)
+                    const isBought = displayed.has(key)
                     return (
                       <li key={key}>
                         <label className={`check ${isBought ? 'is-bought' : ''}`}>
-                          <input type="checkbox" checked={isBought} onChange={() => toggle(key)} />
+                          <input
+                            type="checkbox"
+                            checked={isBought}
+                            onChange={() => toggle(key)}
+                            disabled={!writeAccess}
+                          />
                           <span className="check__name">{ing?.name ?? 'Unknown item'}</span>
                           <span className="check__amount">{formatAmount(it.quantity, it.unit)}</span>
                         </label>
@@ -221,29 +264,23 @@ export function ListShop() {
       {saveError && <p className="flash flash--error">{saveError}</p>}
 
       <div className="actions">
-        <button
-          className="btn btn--primary"
-          onClick={() => commit('completed', 'Complete shopping')}
-          disabled={!writeAccess || busy}
-          title={writeAccess ? undefined : 'Read-only token'}
-        >
-          {busy ? 'Saving…' : 'Mark completed'}
-        </button>
-        <button
-          className="btn"
-          onClick={() => commit(list.status, 'Save list')}
-          disabled={!writeAccess || busy}
-          title={writeAccess ? undefined : 'Read-only token'}
-        >
-          Save
-        </button>
-        {list.status === 'completed' && (
+        {list.status === 'completed' ? (
           <button
             className="btn"
-            onClick={() => commit('active', 'Reopen list')}
-            disabled={!writeAccess || busy}
+            onClick={() => setStatus('active', false)}
+            disabled={!writeAccess || saving}
+            title={writeAccess ? undefined : 'Read-only token'}
           >
             Reopen
+          </button>
+        ) : (
+          <button
+            className="btn btn--primary"
+            onClick={() => setStatus('completed', true)}
+            disabled={!writeAccess || saving}
+            title={writeAccess ? undefined : 'Read-only token'}
+          >
+            {saving ? 'Saving…' : 'Mark completed'}
           </button>
         )}
       </div>

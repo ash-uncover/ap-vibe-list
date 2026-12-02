@@ -66,12 +66,37 @@ export interface DataService {
   reload(kind: EntityKind): Promise<void>
   /** Check the backend version and invalidate/refresh cached kinds if it moved. */
   revalidate(): Promise<void>
+  /**
+   * Ensure every collection exists in the backend, creating any missing one as an empty list,
+   * so a freshly-connected (empty) data repo is set up. No-op without write access.
+   */
+  initialize(canWrite: boolean): Promise<void>
+  /**
+   * Watch for changes made to the data by someone else (another device/session). The listener
+   * fires after the service has refreshed its cache to the remote state, so the UI is already
+   * up to date when it runs. Returns an unsubscribe. Backend-specific: the GitHub backend polls
+   * the repo head; a realtime backend (e.g. websockets) could push instead — callers only see
+   * "something changed remotely" and never the mechanism.
+   */
+  watchRemoteChanges(listener: () => void): () => void
 
   create<K extends EntityKind>(kind: K, entity: Collections[K], message: string): Promise<void>
   update<K extends EntityKind>(
     kind: K,
     next: Collections[K],
     base: Collections[K],
+    message: string,
+  ): Promise<void>
+  /**
+   * Update one entity by id with a transform that is **re-applied against the freshest data** on
+   * a concurrent change, so edits to different fields merge instead of conflicting. Use this for
+   * fields multiple users touch in parallel (e.g. a list's `bought` ticks). Throws `ConflictError`
+   * only if the entity has been deleted.
+   */
+  updateWith<K extends EntityKind>(
+    kind: K,
+    id: string,
+    change: (current: Collections[K]) => Collections[K],
     message: string,
   ): Promise<void>
   remove<K extends EntityKind>(

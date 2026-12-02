@@ -3,9 +3,10 @@ import { Link, Outlet, useLocation } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
 import { useData } from '../data/DataServiceContext'
 import { BottomNav } from './BottomNav'
+import { RemoteChangeToast } from './RemoteChangeToast'
 
 export function Layout() {
-  const { client, logout } = useAuth()
+  const { client, writeAccess, dataRepo } = useAuth()
   const data = useData()
   const { pathname } = useLocation()
 
@@ -15,6 +16,13 @@ export function Layout() {
     if (!client) return
     data.revalidate()
   }, [client, pathname, data])
+
+  // On connecting to a (real) data repo with write access, create any missing collection files
+  // as empty lists so a brand-new repo is set up. Re-runs when the repo or token changes.
+  useEffect(() => {
+    if (!client || !dataRepo) return
+    data.initialize(writeAccess)
+  }, [client, dataRepo, writeAccess, data])
 
   return (
     <>
@@ -28,9 +36,9 @@ export function Layout() {
           </Link>
 
           <div className="app-header__right">
-            <button className="btn btn--default btn--sm" onClick={logout}>
-              Sign out
-            </button>
+            <Link to="/settings" className="btn btn--default btn--sm" aria-label="Settings">
+              ⚙ Settings
+            </Link>
           </div>
         </div>
       </header>
@@ -39,6 +47,7 @@ export function Layout() {
         <Outlet />
       </main>
 
+      <RemoteChangeToast />
       <BottomNav />
     </>
   )

@@ -324,6 +324,38 @@ code {
   color: var(--success-fg);
 }
 
+/* ---------- toast (transient notification) ---------- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 72px; /* clear of the 58px bottom tab bar */
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  padding: 10px 14px;
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  font-size: 13px;
+}
+.toast__close {
+  flex: none;
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px;
+}
+.toast__close:hover {
+  color: var(--fg);
+}
+
 /* ---------- login ---------- */
 .login {
   min-height: 100vh;

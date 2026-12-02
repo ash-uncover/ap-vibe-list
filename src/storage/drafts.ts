@@ -1,8 +1,9 @@
 import { STORAGE_KEY } from '../config'
 
 /**
- * Working state that must survive a page refresh but is NOT a commit: the list being
- * assembled, and in-progress shopping ticks. Namespaced per repo, like the PAT.
+ * Working state that must survive a page refresh but is NOT a commit — e.g. a recipe/template
+ * being edited while the user steps away to create a new item. Namespaced per repo, like the
+ * PAT. (List screens auto-save every change, so they keep no draft.)
  */
 const PREFIX = STORAGE_KEY.replace(/:pat$/, '')
 
@@ -28,13 +29,6 @@ export function clearDraft(k: string): void {
   localStorage.removeItem(key(k))
 }
 
-export const DRAFT_NEW_LIST = 'draft:list:new'
-export const draftShopKey = (listId: string) => `draft:shop:${listId}`
-/**
- * An existing list being edited on the dedicated edit screen, snapshotted while the user steps
- * away to the full ingredient editor to create a new item, so returning restores their work.
- */
-export const draftListEditKey = (listId: string) => `draft:list:edit:${listId}`
 /**
  * A recipe/template being edited, snapshotted while the user steps away to the full
  * ingredient editor to create a new item, so returning restores their in-progress work.

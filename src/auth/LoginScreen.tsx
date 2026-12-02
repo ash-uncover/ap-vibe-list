@@ -1,26 +1,28 @@
 import { useState, type ClipboardEvent, type FormEvent } from 'react'
 import { useAuth } from './AuthContext'
-import { REPO, TOKEN_CREATE_URL, TOKEN_SCOPES } from '../config'
+import { REPO_KEY, TOKEN_CREATE_URL, TOKEN_SCOPES } from '../config'
 
 export function LoginScreen() {
   const { login, loginDemo, status, error } = useAuth()
-  const [value, setValue] = useState('')
+  const [repo, setRepo] = useState(() => localStorage.getItem(REPO_KEY) ?? '')
+  const [token, setToken] = useState('')
   const busy = status === 'validating'
+
+  const canSubmit = Boolean(repo.trim() && token.trim())
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    const token = value.trim()
-    if (token) login(token)
+    if (canSubmit) login(token.trim(), repo.trim())
   }
 
-  function onPaste(e: ClipboardEvent<HTMLInputElement>) {
+  function onPasteToken(e: ClipboardEvent<HTMLInputElement>) {
     if (busy) return
     const pasted = e.clipboardData.getData('text').trim()
     if (!pasted) return
-    // Paste the whole token straight in and sign in — no extra click.
     e.preventDefault()
-    setValue(pasted)
-    login(pasted)
+    setToken(pasted)
+    // Only auto-submit when the data repo is already filled (e.g. remembered).
+    if (repo.trim()) login(pasted, repo.trim())
   }
 
   return (
@@ -28,12 +30,25 @@ export function LoginScreen() {
       <form className="box login__box" onSubmit={submit}>
         <h1 className="login__title">Sign in</h1>
         <p className="login__subtitle">
-          Authenticate with a GitHub personal access token to use{' '}
-          <strong>
-            {REPO.owner}/{REPO.repo}
-          </strong>
-          .
+          Choose a GitHub repository to hold your shopping data and authenticate with a personal
+          access token that can access it.
         </p>
+
+        <label className="field">
+          <span className="field__label">Data repository</span>
+          <input
+            className="input"
+            type="text"
+            id="repo"
+            name="repo"
+            autoComplete="off"
+            autoFocus={!repo}
+            placeholder="owner/name or https://github.com/owner/name"
+            value={repo}
+            onChange={(e) => setRepo(e.target.value)}
+            disabled={busy}
+          />
+        </label>
 
         <label className="field">
           <span className="field__label">Personal access token</span>
@@ -43,18 +58,18 @@ export function LoginScreen() {
             id="token"
             name="token"
             autoComplete="off"
-            autoFocus
-            placeholder="Paste a token to sign in"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            onPaste={onPaste}
+            autoFocus={Boolean(repo)}
+            placeholder="Paste a token"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            onPaste={onPasteToken}
             disabled={busy}
           />
         </label>
 
         {error && <p className="flash flash--error">{error}</p>}
 
-        <button className="btn btn--primary btn--block" disabled={busy || !value.trim()}>
+        <button className="btn btn--primary btn--block" disabled={busy || !canSubmit}>
           {busy ? 'Validating…' : 'Sign in'}
         </button>
 
@@ -70,12 +85,11 @@ export function LoginScreen() {
         )}
 
         <p className="login__hint">
-          This app needs a token with the{' '}
-          <code>{TOKEN_SCOPES.join(', ')}</code> scope
-          {TOKEN_SCOPES.length > 1 ? 's' : ''}. Adapt the required rights to what your app
-          actually does.{' '}
+          The token needs access to the contents of the data repository — a classic token with
+          the <code>{TOKEN_SCOPES.join(', ')}</code> scope works for private and public repos
+          (public-only users can narrow it to <code>public_repo</code>).{' '}
           <a href={TOKEN_CREATE_URL} target="_blank" rel="noreferrer">
-            Create a token with {TOKEN_SCOPES.length > 1 ? 'these scopes' : 'this scope'} ↗
+            Create a token ↗
           </a>
         </p>
       </form>

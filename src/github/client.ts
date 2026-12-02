@@ -1,17 +1,18 @@
-import { API_BASE } from '../config'
 import type { GitHubError } from './types'
 
 /**
- * Thin authenticated wrapper around the GitHub REST API. Every request is scoped
- * to the configured repository (API_BASE) and carries the user's PAT. All GitHub
- * access in the app should go through this client — never call api.github.com
- * directly from components.
+ * Thin authenticated wrapper around the GitHub REST API. Every request is scoped to a
+ * repository (the `apiBase` passed in, e.g. the user's chosen data repo) and carries the
+ * user's PAT. All GitHub access in the app should go through this client — never call
+ * api.github.com directly from components.
  */
 export class GitHubClient {
   readonly #token: string
+  readonly #apiBase: string
 
-  constructor(token: string) {
+  constructor(token: string, apiBase: string) {
     this.#token = token
+    this.#apiBase = apiBase
   }
 
   async request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -24,7 +25,7 @@ export class GitHubClient {
       headers['Content-Type'] = 'application/json'
     }
 
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetch(`${this.#apiBase}${path}`, {
       // GitHub serves authenticated reads with `Cache-Control: private, max-age=60`,
       // so a GET issued right after a write can be answered from the browser cache
       // with pre-write content. Bypass the cache to keep reads read-after-write safe.

@@ -65,11 +65,14 @@ test.describe('create item from a builder', () => {
     await expect(page.locator('.picker__name')).toHaveCount(0)
   })
 
-  test('list builder → item editor → back with the item attached', async ({ page }) => {
-    // No templates → the new-list flow goes straight to the build step.
+  test('list editor → item editor → back with the item attached', async ({ page }) => {
     await enterDemoWithData(page, { ingredients: [], labels: [], templates: [], lists: [] })
 
+    // Create a list, then add a brand-new item from its live (auto-saving) editor.
     await page.goto('lists/new')
+    await page.getByRole('button', { name: 'Create list' }).click()
+    await expect(page.getByRole('heading', { name: 'Edit list' })).toBeVisible()
+
     await page.getByPlaceholder('Search the catalog').fill('Yogurt')
     await page.getByRole('button', { name: /Create .*Yogurt.* as a new item/ }).click()
 
@@ -80,8 +83,8 @@ test.describe('create item from a builder', () => {
     await labelInput.press('Enter')
     await page.getByRole('button', { name: 'Save' }).click()
 
-    // Back on the list builder with the item attached.
-    await expect(page.getByRole('heading', { name: 'New list' })).toBeVisible()
+    // Back on the list editor with the item attached.
+    await expect(page.getByRole('heading', { name: 'Edit list' })).toBeVisible()
     await expect(page.locator('.picker__name')).toContainText('Yogurt')
 
     const ingredients = await readCollection<{ name: string }>(page, 'ingredients')

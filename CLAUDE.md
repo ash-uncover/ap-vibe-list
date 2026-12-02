@@ -9,25 +9,30 @@ template's scaffolding** — without breaking the four guarantees below.
 ## What this project is
 
 A client-side **React + React Router** app, built with **Vite**, written in **TypeScript**,
-deployed to **GitHub Pages**, that authenticates with a **GitHub PAT** and operates on a
-**single configured repository**. It started from `ap-vibe-template`.
+deployed to **GitHub Pages**, that authenticates with a **GitHub PAT** and reads/writes its
+data in a **user-selected GitHub repository** (chosen at login, separate from the app's own
+repo). It started from `ap-vibe-template`.
 
 ## The four guarantees — do not break these
 
-1. **One resolved repository reference.** `src/config.ts` resolves the target owner/repo
-   **automatically** — build-time `__APP_REPO__` (from `GITHUB_REPOSITORY` in the Action, or
-   the git remote in dev), with a `*.github.io` runtime fallback. Everything derives from
-   `REPO`: GitHub API URLs, the router `basename`, Vite's `base`, the storage key. Never
-   hardcode an owner/repo anywhere, and **do not reintroduce a hand-edited constant** — a
-   repo copied from this template must work with zero edits.
+1. **Two repository identities, neither hardcoded.** The **app repo** (where this is deployed)
+   is resolved **automatically** by `src/config.ts` — build-time `__APP_REPO__` (from
+   `GITHUB_REPOSITORY` in the Action, or the git remote in dev), with a `*.github.io` runtime
+   fallback. It drives hosting only: the router `basename`, Vite's `base`, and the localStorage
+   namespace (`STORAGE_KEY`/`REPO_KEY`). The **data repo** (where the collections live) is
+   **chosen by the user on the login screen** and remembered in localStorage; its GitHub API
+   base is built at runtime via `apiBaseFor(owner, repo)`. Never hardcode an owner/repo for
+   either — a repo copied from this template must work with zero edits, and any data repo must
+   work by just entering it. The active data repo is switchable (and the PAT replaceable) at
+   runtime from the **Settings** screen (`src/routes/Settings.tsx`, reached from the header);
+   the saved repo list persists in `REPOS_KEY` and the active one in `REPO_KEY`.
 2. **PAT auth with read/write awareness.** All GitHub access goes through the token the
-   user provides. Features that write (commits, PRs, issues…) must be gated on detected
-   **write** access and disabled with an explanation when the token is read-only. Read
-   features must keep working with a read-only token. The scopes the app asks for are
-   resolved in `TOKEN_SCOPES` in `src/config.ts` (auto-selected by repo visibility —
-   `public_repo` public, `repo` private — and used to build the token-creation link).
-   **Widen them only if your app does more than repo-contents access, requesting the least
-   privilege that works**, and never hardcode a scope list elsewhere.
+   user provides, scoped to the chosen **data** repo. Features that write (commits, PRs, issues…)
+   must be gated on detected **write** access (the probed repo's `permissions.push`) and disabled
+   with an explanation when the token is read-only. Read features must keep working with a
+   read-only token. `TOKEN_SCOPES` in `src/config.ts` defaults to `repo` (the data repo's
+   visibility isn't known before a token exists; `repo` covers public + private). **Widen it
+   only if your app does more than repo-contents access**, and never hardcode a scope list.
 3. **Minimal dependencies.** Prefer native `fetch` and the existing `github/` helpers over
    new packages. Add a dependency only when it is clearly the right tool, and say why.
 4. **Pages-safe routing.** The app is served under `/<repo>/`. Use the Router `basename`
@@ -38,10 +43,10 @@ deployed to **GitHub Pages**, that authenticates with a **GitHub PAT** and opera
 
 | Path             | Responsibility                                                        |
 |------------------|-----------------------------------------------------------------------|
-| `src/config.ts`  | Resolves `REPO` automatically; derives `API_BASE`, scopes, URLs.      |
+| `src/config.ts`  | Resolves the app `REPO` (hosting); `apiBaseFor`/`parseRepoRef`/keys for the data repo.|
 | `src/main.tsx`   | Entry point; mounts Router with `basename={BASE_PATH}`.               |
 | `src/App.tsx`    | Route table.                                                          |
-| `src/auth/`      | PAT login, `localStorage` persistence, write-access detection, context.|
+| `src/auth/`      | PAT login, the saved data-repo list, `localStorage` persistence, write-access, context.|
 | `src/data/`      | `DataService` abstraction (interface + GitHub impl) — all reads/writes.|
 | `src/github/`    | GitHub transport: `client.ts` (`fetch` wrapper), Contents API, model.  |
 | `src/routes/`    | Screens. Add new features here as routes.                             |
@@ -58,7 +63,16 @@ storage backend can be swapped (e.g. a REST API) by providing one implementation
 - `src/data/GithubDataService.ts` — the GitHub-backed implementation. It is the single source
   of truth: owns the in-memory cache (revalidated by the repo head commit) and does optimistic
   read-modify-write with a git-style rebase, over `src/github/{contents,repo,client}`. It maps
-  each kind to `data/<kind>.json`. Demo mode is the same class built with a `MockGitHubClient`.
+  each kind to a **root-level** `<kind>.json` in the **data repo** chosen at login (a dedicated
+  data repo keeps its collections at the root — see `ash-uncover/data-list-shopping`). An empty
+  repo just works: a missing file reads as an empty collection, and on connecting with write
+  access the app creates any missing files as empty `[]` (`initialize`, called from `Layout`),
+  so a brand-new data repo is set up. It also exposes `watchRemoteChanges(listener)`: the GitHub
+  backend **polls the repo head every 5s** and, when it moved by someone else, refreshes the
+  cache and fires the listener — a `RemoteChangeToast` in `Layout` shows a brief notice. This is
+  the one abstraction to reimplement for a realtime backend (e.g. websockets); callers only see
+  "something changed remotely". Demo mode is the same class built with a `MockGitHubClient`
+  (whose mock tracks a head that advances on each write, so the poller works locally too).
 - `src/data/DataServiceContext.tsx` — `DataServiceProvider` builds the service from the auth
   client; `useData()` returns it.
 - `src/hooks/useCollection.ts` — binds a kind to React via `useSyncExternalStore`:
@@ -68,10 +82,11 @@ storage backend can be swapped (e.g. a REST API) by providing one implementation
 
 ### Data model
 
-Collections persist as JSON arrays in the repo under `data/`: `ingredients`, `labels`,
+Collections persist as JSON arrays at the root of the **data repo** (`<kind>.json`):
+`ingredients`, `labels`,
 `recipes`, `templates`, `lists`.
 
-**Labels are first-class objects.** `data/labels.json` holds `Label { id, name }`, and each
+**Labels are first-class objects.** `labels.json` holds `Label { id, name }`, and each
 ingredient references them by id (`Ingredient.labelIds: string[]`) — never by name. Renaming a
 label edits only the `Label` object, so the new name shows everywhere automatically. Resolve
 ids to names for display with `labelNames(ids, byId)` (`src/github/model.ts`). The
@@ -85,17 +100,27 @@ while editing an ingredient and committed to `labels.json` on save.
 labels screen shows labels in that order (not alphabetical) with move up/down controls that
 persist a reordered array. That order drives grouping in the shopping view.
 
-**A list has two view modes, each its own screen.** *Creation / edition* adds items and
-recipes and shows the recipes; *consumption* is read-only shopping (tick / complete / reopen)
-with items grouped by label. Both editing paths share one builder so they stay consistent:
-`ListBuilder` (`src/components/ListBuilder.tsx`) is used by the creation wizard `ListAssemble`
-(`lists/new`, its *build* step) and the dedicated edit screen `ListEdit` (`lists/:id/edit`,
-modelled on `BundleEdit`). It is laid out in three sections so the add controls stay near the
-top however long the list grows: **Details** (name), **Add to the list** (the ingredient
+**A list has two screens, both auto-saving.** *Editing* (`ListEdit`, `lists/:id/edit`) uses the
+shared `ListBuilder` (`src/components/ListBuilder.tsx`) — three sections so the add controls stay
+near the top however long the list grows: **Details** (name), **Add to the list** (the ingredient
 search `IngredientSearch` + the recipe selector), and **In the list** (the chosen items
-`SelectedItems`, attached recipes `RecipeGroups`, and the summed final-list preview). The
-consumption screen `ListShop` (`lists/:id`) does **no** inline editing; it links to
-`lists/:id/edit` via an **Edit list** button. **Delete** lives on the edit screen.
+`SelectedItems`, attached recipes `RecipeGroups`, and the summed final-list preview). *Consumption*
+(`ListShop`, `lists/:id`) is read-only shopping — tick / complete / reopen, items grouped by
+label; it links to the editor via an **Edit list** button. **Delete** lives on the editor.
+
+**Every list action auto-saves immediately** (there is no Review/Save step — deferring writes
+caused sync issues). Both screens persist each change through a small coalescing
+`useAutosave` (`src/hooks/useAutosave.ts`, one write in flight, bursts collapsed). Writes use
+`DataService.updateWith(kind, id, change, msg)` — a transform **re-applied against the freshest
+data on a `409` rebase** — so parallel edits merge instead of clobbering. `ListShop` shows a
+**live, merged** view: the displayed ticks are the committed `bought` (kept fresh by the cache +
+the 5s remote poll) overlaid with `pending` (this user's unconfirmed toggles); each toggle merges
+onto the latest `bought`, a small effect prunes `pending` as the server catches up, and so two
+people ticking in parallel never lose each other's items and see each other's within ~5s.
+`ListEdit` merges name/items/recipes onto the freshest list while preserving its `bought`.
+Creating a list (`ListAssemble`, `lists/new`) is the one explicit step: pick a name + starting
+point (blank, a template, or a `?from=<id>` clone) → **Create list** → it is created and you land
+in the live editor. The recipe/template and ingredient editors keep an explicit **Save**.
 
 **Recipes are a persistent part of a list.** Attaching a recipe adds an `AttachedRecipe`
 (snapshot of the recipe's items at attach time) to `ShoppingList.recipes`; creation keeps them
@@ -103,20 +128,17 @@ consumption screen `ListShop` (`lists/:id`) does **no** inline editing; it links
 with their ingredients listed below each. The effective shopping quantities are a plain **sum**:
 per (ingredient, unit), `effectiveItems` (`src/github/model.ts`) adds up the user items and all
 recipe items. Attaching a recipe just adds its ingredients on top — it does not reconcile
-against what's already on the list (an earlier `max(user, Σrecipes)` was removed). Both flows
-end in the same **review** pass (`ListReview`, `src/components/ListReview.tsx`) before
-committing — a "tick what you already have" confirmation over the summed list that seeds the
-list's `bought` set (creation starts empty; editing seeds from the current bought so shopping
-progress is preserved). Quantities are edited in the builder, not in review. So creation is
-`template → build → review → Create` and editing is `build → review → Save`.
+against what's already on the list (an earlier `max(user, Σrecipes)` was removed). Items ticked
+as bought are only ever set on the shopping screen (`ListShop`); a new list starts with nothing
+bought.
 
 **Shopping view groups by label.** `ListShop` (consumption only) categorizes the checklist as
 `label > ingredient` in collapsible sections, ordered by the user-defined label order; each
 item goes under its primary label (the one earliest in that order among the labels it carries)
 with an **Other** bucket (always last) for unlabeled items. Only labels that have items are
 shown, and ingredients stay alphabetical within a group. It reads items/recipes straight from
-the committed list and keeps only the ticked set (`bought`) as working state. The creation and
-edit screens keep a flat list.
+the committed list and shows a live, merged ticked set (see the auto-save paragraph above). The
+edit screen keeps a flat list.
 
 The Items list (`IngredientsList`) flags any ingredient with **0 or more than 1 label** with a
 warning icon, since those don't group cleanly in the shopping view (an unlabeled item lands in
@@ -129,12 +151,11 @@ catalog it offers **Create “…” as a new item…**, which
 routes to the full ingredient editor (`IngredientEdit`) via
 `/ingredients/new?returnTo=<builderPath>&name=<typed>`. The editor seeds the name, lets the user
 set labels and a unit, and on **Save** returns to `returnTo` with `?created=<newId>` (on **Cancel**,
-`?created=` — empty). The builder reads that marker on return to attach the new item (when an id is
-present) and strip the param. The builder's in-progress work survives the round trip:
-`ListAssemble` autosaves its draft to `localStorage`; `BundleEdit` snapshots `{name, items}` to a
-`draftBundleKey` and `ListEdit` snapshots `{name, items, recipes}` to a `draftListEditKey`
-(`src/storage/drafts.ts`) just before navigating, restoring it only when `created` is present, and
-clearing it on return, save, or delete.
+`?created=` — empty). The caller reads that marker on return to attach the new item (when an id is
+present) and strips the param. In-progress work survives the round trip differently per caller:
+`ListEdit` is auto-saved, so it just re-seeds from the committed list and attaches the new id;
+`BundleEdit` (explicit Save) snapshots `{name, items}` to a `draftBundleKey`
+(`src/storage/drafts.ts`) before navigating and restores it only when `created` is present.
 
 
 ## Commands
