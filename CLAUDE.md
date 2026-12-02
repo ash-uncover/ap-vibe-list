@@ -67,7 +67,12 @@ storage backend can be swapped (e.g. a REST API) by providing one implementation
   data repo keeps its collections at the root — see `ash-uncover/data-list-shopping`). An empty
   repo just works: a missing file reads as an empty collection, and on connecting with write
   access the app creates any missing files as empty `[]` (`initialize`, called from `Layout`),
-  so a brand-new data repo is set up. Demo mode is the same class built with a `MockGitHubClient`.
+  so a brand-new data repo is set up. It also exposes `watchRemoteChanges(listener)`: the GitHub
+  backend **polls the repo head every 5s** and, when it moved by someone else, refreshes the
+  cache and fires the listener — a `RemoteChangeToast` in `Layout` shows a brief notice. This is
+  the one abstraction to reimplement for a realtime backend (e.g. websockets); callers only see
+  "something changed remotely". Demo mode is the same class built with a `MockGitHubClient`
+  (whose mock tracks a head that advances on each write, so the poller works locally too).
 - `src/data/DataServiceContext.tsx` — `DataServiceProvider` builds the service from the auth
   client; `useData()` returns it.
 - `src/hooks/useCollection.ts` — binds a kind to React via `useSyncExternalStore`:

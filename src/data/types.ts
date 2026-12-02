@@ -71,6 +71,14 @@ export interface DataService {
    * so a freshly-connected (empty) data repo is set up. No-op without write access.
    */
   initialize(canWrite: boolean): Promise<void>
+  /**
+   * Watch for changes made to the data by someone else (another device/session). The listener
+   * fires after the service has refreshed its cache to the remote state, so the UI is already
+   * up to date when it runs. Returns an unsubscribe. Backend-specific: the GitHub backend polls
+   * the repo head; a realtime backend (e.g. websockets) could push instead — callers only see
+   * "something changed remotely" and never the mechanism.
+   */
+  watchRemoteChanges(listener: () => void): () => void
 
   create<K extends EntityKind>(kind: K, entity: Collections[K], message: string): Promise<void>
   update<K extends EntityKind>(

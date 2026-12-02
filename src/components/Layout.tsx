@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
 import { useData } from '../data/DataServiceContext'
 import { BottomNav } from './BottomNav'
+import { RemoteChangeToast } from './RemoteChangeToast'
 
 export function Layout() {
   const { client, writeAccess, dataRepo } = useAuth()
@@ -46,6 +47,7 @@ export function Layout() {
         <Outlet />
       </main>
 
+      <RemoteChangeToast />
       <BottomNav />
     </>
   )

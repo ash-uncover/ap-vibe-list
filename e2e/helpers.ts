@@ -58,3 +58,24 @@ export async function readCollection<T = unknown>(page: Page, name: string): Pro
     return JSON.parse(decodeURIComponent(escape(atob(content))))
   }, name)
 }
+
+/**
+ * Simulate another device/session committing: overwrite a collection in the mock and advance
+ * the mock repo "head", which is exactly what the change poller watches for.
+ */
+export async function simulateRemoteChange(page: Page, name: string, arr: unknown[]): Promise<void> {
+  await page.evaluate(
+    ({ name, arr }) => {
+      const patKey = Object.keys(localStorage).find((k) => k.endsWith(':pat'))!
+      const prefix = patKey.replace(/:pat$/, '')
+      const b64 = (t: string) => btoa(unescape(encodeURIComponent(t)))
+      const tag = `remote-${Date.now()}`
+      localStorage.setItem(
+        `${prefix}:mock:${name}.json`,
+        JSON.stringify({ sha: tag, content: b64(JSON.stringify(arr)) }),
+      )
+      localStorage.setItem(`${prefix}:mock:__head__`, tag)
+    },
+    { name, arr },
+  )
+}
