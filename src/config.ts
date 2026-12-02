@@ -44,6 +44,8 @@ export function apiBaseFor(owner: string, repo: string): string {
  */
 export const STORAGE_KEY = `${REPO.owner}/${REPO.repo}:pat`
 export const REPO_KEY = `${REPO.owner}/${REPO.repo}:repo`
+/** JSON array of saved data repos (`owner/name`) the user can switch between. */
+export const REPOS_KEY = `${REPO.owner}/${REPO.repo}:repos`
 
 /**
  * Parse a user-entered data-repository reference into `{ owner, repo }`. Accepts a bare

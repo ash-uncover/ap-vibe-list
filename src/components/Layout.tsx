@@ -5,7 +5,7 @@ import { useData } from '../data/DataServiceContext'
 import { BottomNav } from './BottomNav'
 
 export function Layout() {
-  const { client, logout } = useAuth()
+  const { client } = useAuth()
   const data = useData()
   const { pathname } = useLocation()
 
@@ -28,9 +28,9 @@ export function Layout() {
           </Link>
 
           <div className="app-header__right">
-            <button className="btn btn--default btn--sm" onClick={logout}>
-              Sign out
-            </button>
+            <Link to="/settings" className="btn btn--default btn--sm" aria-label="Settings">
+              ⚙ Settings
+            </Link>
           </div>
         </div>
       </header>

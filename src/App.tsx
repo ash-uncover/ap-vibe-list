@@ -12,6 +12,7 @@ import { ListsList } from './routes/ListsList'
 import { ListAssemble } from './routes/ListAssemble'
 import { ListEdit } from './routes/ListEdit'
 import { ListShop } from './routes/ListShop'
+import { Settings } from './routes/Settings'
 
 export function App() {
   const { token, initializing } = useAuth()
@@ -46,6 +47,8 @@ export function App() {
         <Route path="lists/new" element={<ListAssemble />} />
         <Route path="lists/:id" element={<ListShop />} />
         <Route path="lists/:id/edit" element={<ListEdit />} />
+
+        <Route path="settings" element={<Settings />} />
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

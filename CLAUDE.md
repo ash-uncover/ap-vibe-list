@@ -23,7 +23,9 @@ repo). It started from `ap-vibe-template`.
    **chosen by the user on the login screen** and remembered in localStorage; its GitHub API
    base is built at runtime via `apiBaseFor(owner, repo)`. Never hardcode an owner/repo for
    either — a repo copied from this template must work with zero edits, and any data repo must
-   work by just entering it.
+   work by just entering it. The active data repo is switchable (and the PAT replaceable) at
+   runtime from the **Settings** screen (`src/routes/Settings.tsx`, reached from the header);
+   the saved repo list persists in `REPOS_KEY` and the active one in `REPO_KEY`.
 2. **PAT auth with read/write awareness.** All GitHub access goes through the token the
    user provides, scoped to the chosen **data** repo. Features that write (commits, PRs, issues…)
    must be gated on detected **write** access (the probed repo's `permissions.push`) and disabled
@@ -44,7 +46,7 @@ repo). It started from `ap-vibe-template`.
 | `src/config.ts`  | Resolves the app `REPO` (hosting); `apiBaseFor`/`parseRepoRef`/keys for the data repo.|
 | `src/main.tsx`   | Entry point; mounts Router with `basename={BASE_PATH}`.               |
 | `src/App.tsx`    | Route table.                                                          |
-| `src/auth/`      | PAT login, `localStorage` persistence, write-access detection, context.|
+| `src/auth/`      | PAT login, the saved data-repo list, `localStorage` persistence, write-access, context.|
 | `src/data/`      | `DataService` abstraction (interface + GitHub impl) — all reads/writes.|
 | `src/github/`    | GitHub transport: `client.ts` (`fetch` wrapper), Contents API, model.  |
 | `src/routes/`    | Screens. Add new features here as routes.                             |
