@@ -66,6 +66,11 @@ export interface DataService {
   reload(kind: EntityKind): Promise<void>
   /** Check the backend version and invalidate/refresh cached kinds if it moved. */
   revalidate(): Promise<void>
+  /**
+   * Ensure every collection exists in the backend, creating any missing one as an empty list,
+   * so a freshly-connected (empty) data repo is set up. No-op without write access.
+   */
+  initialize(canWrite: boolean): Promise<void>
 
   create<K extends EntityKind>(kind: K, entity: Collections[K], message: string): Promise<void>
   update<K extends EntityKind>(

@@ -5,7 +5,7 @@ import { useData } from '../data/DataServiceContext'
 import { BottomNav } from './BottomNav'
 
 export function Layout() {
-  const { client } = useAuth()
+  const { client, writeAccess, dataRepo } = useAuth()
   const data = useData()
   const { pathname } = useLocation()
 
@@ -15,6 +15,13 @@ export function Layout() {
     if (!client) return
     data.revalidate()
   }, [client, pathname, data])
+
+  // On connecting to a (real) data repo with write access, create any missing collection files
+  // as empty lists so a brand-new repo is set up. Re-runs when the repo or token changes.
+  useEffect(() => {
+    if (!client || !dataRepo) return
+    data.initialize(writeAccess)
+  }, [client, dataRepo, writeAccess, data])
 
   return (
     <>

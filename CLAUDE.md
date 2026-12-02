@@ -65,8 +65,9 @@ storage backend can be swapped (e.g. a REST API) by providing one implementation
   read-modify-write with a git-style rebase, over `src/github/{contents,repo,client}`. It maps
   each kind to a **root-level** `<kind>.json` in the **data repo** chosen at login (a dedicated
   data repo keeps its collections at the root — see `ash-uncover/data-list-shopping`). An empty
-  repo just works: a missing file reads as an empty collection, and the first write creates it.
-  Demo mode is the same class built with a `MockGitHubClient`.
+  repo just works: a missing file reads as an empty collection, and on connecting with write
+  access the app creates any missing files as empty `[]` (`initialize`, called from `Layout`),
+  so a brand-new data repo is set up. Demo mode is the same class built with a `MockGitHubClient`.
 - `src/data/DataServiceContext.tsx` — `DataServiceProvider` builds the service from the auth
   client; `useData()` returns it.
 - `src/hooks/useCollection.ts` — binds a kind to React via `useSyncExternalStore`:

@@ -136,6 +136,23 @@ export class GithubDataService implements DataService {
     await Promise.all(loaded.map((k) => this.reload(k)))
   }
 
+  async initialize(canWrite: boolean): Promise<void> {
+    if (!canWrite) return
+    // Create any collection whose file doesn't exist yet as an empty list, so a brand-new data
+    // repo is set up on connect. Sequential to avoid racing the shared head/cache stamping.
+    for (const kind of ENTITY_KINDS) {
+      await this.load(kind)
+      const e = this.#entry(kind)
+      const missing = e.sha === null && Array.isArray(e.state.items) && e.state.items.length === 0
+      if (!missing) continue
+      try {
+        await this.#commit(kind, (current) => current, `Initialize ${kind}`)
+      } catch {
+        // Read-only race, or a repo with no initial commit — leave it; reads still return empty.
+      }
+    }
+  }
+
   /** Record a successful write: update `kind`, advance the head, re-stamp siblings as fresh. */
   #advance(kind: EntityKind, next: unknown[], contentSha: string, commitSha: string | null): void {
     const e = this.#entry(kind)
